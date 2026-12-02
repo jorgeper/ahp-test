@@ -164,3 +164,41 @@ try {
   socket.close();
 }
 ```
+
+## Step 2 · Copilot sign-in and first turn
+
+The installed host created a provisional Copilot session and returned a usable default chat while its lifecycle was still `creating`. Waiting for `ready` before the first send timed out after 60 seconds. An AHP subscription probe returned `creating` twice with the same default chat. VS Code's `node/copilot/copilotAgent.ts` documents deferred materialization on first send. Sending to that chat produced `session/ready`, followed by a streamed reply. The command also handles hosts that are ready at subscription time.
+
+I used a new temporary directory, the two-shell setup from step 1, and an empty test repository:
+
+```sh
+check_dir=$(mktemp -d /tmp/ahp-local.XXXXXXXX)
+cd "$check_dir"
+mkdir -p portable/.vscode-server/cli cli server-data work
+ln -s /dev/null portable/.vscode-server/cli/agent-host-stable.log
+git -C work init -q
+export PATH="/Applications/Visual Studio Code.app/Contents/Resources/app/bin:$PATH"
+export VSCODE_PORTABLE="$PWD/portable" VSCODE_CLI_DATA_DIR="$PWD/cli" VSCODE_AGENT_HOST_AHP_JSONL_LOGGING=false
+exec code agent host --foreground --new-instance --user-data-dir "$VSCODE_PORTABLE/user-data" --server-data-dir "$PWD/server-data" >/dev/null 2>&1
+```
+
+In the client shell, I built with `cargo build --locked`, changed to the same temporary directory and ran:
+
+```sh
+export AHP_TUI="$HOME/src/ahp-test/target/debug/ahp-tui"
+export VSCODE_PORTABLE="$PWD/portable"
+"$AHP_TUI" --cwd "$PWD/work" --prompt 'Please count from one to twelve in words, one number per line. Do not use tools.'
+python3 - <<'PY'
+import os,subprocess,time
+p=subprocess.Popen([os.environ['AHP_TUI'],'--cwd',os.path.join(os.getcwd(),'work'),'--prompt','Without using tools, list the first twenty positive integers and their squares, one entry per line.'],stdout=subprocess.PIPE)
+start=time.monotonic(); batches=[]
+while chunk:=os.read(p.stdout.fileno(),4096):
+    batches.append((time.monotonic()-start,len(chunk)))
+assert p.wait()==0 and len(batches)>1
+print('stdout reads:',len(batches),'first/last seconds:',round(batches[0][0],2),round(batches[-1][0],2))
+PY
+```
+
+The first reply counted from one through twelve. The second produced 41 stdout reads, starting at 2.79 seconds and ending at 8.81 seconds. Both reached ready and completed. I stopped the foreground host with Ctrl+C.
+
+The client delegates the existing GitHub CLI credential in memory for the advertised Copilot resource. On macOS it verifies Microsoft's signing team and that the registered process owns the selected local endpoint before reading the credential. GitHub CLI manages the original credential. Other platforms and explicit addresses currently require sign-in on the host. This check used a discovered macOS standalone host.

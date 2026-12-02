@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-fn failure(method: &str, err: ClientError) -> anyhow::Error {
+pub(crate) fn failure(method: &str, err: ClientError) -> anyhow::Error {
     match err {
         ClientError::Rpc(rpc) if rpc.code == -32007 => {
             anyhow!("{method}: host requires sign-in (AHP -32007)")
@@ -116,7 +116,7 @@ fn redact(value: &mut Value, secrets: &[String]) {
     }
 }
 
-fn redact_string(s: &mut String, secrets: &[String]) {
+pub(crate) fn redact_string(s: &mut String, secrets: &[String]) {
     let lower = s.to_ascii_lowercase();
     if [
         "tkn=",

@@ -37,7 +37,7 @@ pub struct Entry {
     schema_version: u32,
     #[serde(rename = "type")]
     kind: Kind,
-    pid: u32,
+    pub pid: u32,
     instance_id: String,
     pub protocol_version: String,
     pub connection_token: String,

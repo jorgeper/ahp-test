@@ -14,8 +14,9 @@ use tokio_tungstenite::{
 use url::Url;
 
 pub struct Target {
-    address: String,
-    socket: Option<String>,
+    pub(crate) address: String,
+    pub(crate) socket: Option<String>,
+    pub(crate) registry_pid: Option<u32>,
     pub advertised_version: Option<String>,
 }
 
@@ -33,6 +34,7 @@ impl Target {
         Ok(Self {
             address: address.into(),
             socket: None,
+            registry_pid: None,
             advertised_version: None,
         })
     }
@@ -63,6 +65,7 @@ impl Target {
         Ok(Self {
             address: url.into(),
             socket,
+            registry_pid: Some(entry.pid),
             advertised_version: Some(entry.protocol_version),
         })
     }
