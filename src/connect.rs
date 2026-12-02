@@ -1,0 +1,203 @@
+//! Establish one authenticated WebSocket. Never include the request URI in diagnostics.
+use crate::discovery::{Endpoint, Entry};
+use ahp::{Client, ClientConfig, Transport, TransportError, TransportMessage};
+use ahp_ws::{WebSocketTransport, WebSocketTransportError};
+use anyhow::{Result, anyhow, ensure};
+use futures_util::{SinkExt, StreamExt};
+use std::io::ErrorKind;
+use std::net::IpAddr;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Error as WsError, Message},
+};
+use url::Url;
+
+pub struct Target {
+    address: String,
+    socket: Option<String>,
+    pub advertised_version: Option<String>,
+}
+
+impl Target {
+    pub fn address(address: &str) -> Result<Self> {
+        let url = Url::parse(address).map_err(|_| anyhow!("invalid WebSocket address"))?;
+        ensure!(
+            matches!(url.scheme(), "ws" | "wss") && url.host().is_some(),
+            "expected a ws:// or wss:// address"
+        );
+        ensure!(
+            url.username().is_empty() && url.password().is_none() && url.fragment().is_none(),
+            "WebSocket addresses must omit user information and fragments"
+        );
+        Ok(Self {
+            address: address.into(),
+            socket: None,
+            advertised_version: None,
+        })
+    }
+
+    pub fn from_entry(entry: Entry) -> Result<Self> {
+        let mut url = Url::parse("ws://localhost/")?;
+        let socket = match entry.endpoint {
+            Endpoint::Socket { path } => Some(path),
+            Endpoint::Tcp { host, port } => {
+                if let Ok(ip) = host.parse::<IpAddr>() {
+                    url.set_ip_host(ip)
+                        .map_err(|_| anyhow!("invalid endpoint IP address"))?;
+                } else {
+                    let host = url::Host::parse(&host)
+                        .map_err(|_| anyhow!("invalid endpoint hostname"))?;
+                    url.set_host(Some(&host.to_string()))
+                        .map_err(|_| anyhow!("invalid endpoint hostname"))?;
+                }
+                url.set_port(Some(port))
+                    .map_err(|_| anyhow!("invalid endpoint port"))?;
+                None
+            }
+        };
+        if !entry.connection_token.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("tkn", &entry.connection_token);
+        }
+        Ok(Self {
+            address: url.into(),
+            socket,
+            advertised_version: Some(entry.protocol_version),
+        })
+    }
+
+    pub fn query_secrets(&self) -> Vec<String> {
+        let Ok(url) = Url::parse(&self.address) else {
+            return vec![];
+        };
+        url.query_pairs()
+            .filter(|(name, value)| {
+                matches!(name.as_ref(), "tkn" | "token" | "access_token") && !value.is_empty()
+            })
+            .map(|(_, value)| value.into_owned())
+            .collect()
+    }
+
+    pub async fn connect(&self) -> Result<Client> {
+        if let Some(path) = &self.socket {
+            #[cfg(unix)]
+            let stream = tokio::net::UnixStream::connect(path).await?;
+            #[cfg(windows)]
+            let stream = tokio::net::windows::named_pipe::ClientOptions::new().open(path)?;
+            let (ws, _) = client_async(self.address.as_str(), stream)
+                .await
+                .map_err(handshake_error)?;
+            open(SocketTransport(ws)).await
+        } else {
+            let transport = WebSocketTransport::connect(&self.address)
+                .await
+                .map_err(|error| match error {
+                    WebSocketTransportError::WebSocket(e) => handshake_error(e),
+                    _ => anyhow!("invalid WebSocket address"),
+                })?;
+            open(transport).await
+        }
+    }
+}
+
+async fn open(transport: impl Transport) -> Result<Client> {
+    Client::connect(transport, ClientConfig::default())
+        .await
+        .map_err(|_| anyhow!("could not establish the AHP connection"))
+}
+
+fn handshake_error(error: WsError) -> anyhow::Error {
+    match error {
+        WsError::Http(response) if response.status().as_u16() == 403 => {
+            anyhow!("the host refused the connection token (HTTP 403)")
+        }
+        WsError::Http(response) => anyhow!(
+            "WebSocket handshake refused (HTTP {})",
+            response.status().as_u16()
+        ),
+        WsError::Io(e) if e.kind() == ErrorKind::ConnectionRefused => {
+            anyhow!("connection refused by the host")
+        }
+        WsError::Io(e) => anyhow!("WebSocket connection failed ({})", e.kind()),
+        WsError::Tls(_) => anyhow!("WebSocket TLS handshake failed"),
+        _ => anyhow!("invalid WebSocket handshake"),
+    }
+}
+
+// ahp-ws 1.1 accepts only TCP/TLS streams. Local editor endpoints use OS IPC.
+struct SocketTransport<S>(WebSocketStream<S>);
+
+impl<S: AsyncRead + AsyncWrite + Send + Unpin + 'static> Transport for SocketTransport<S> {
+    async fn send(&mut self, message: TransportMessage) -> Result<(), TransportError> {
+        let frame = match message {
+            TransportMessage::Parsed(value) => Message::Text(
+                serde_json::to_string(&value)
+                    .map_err(|_| TransportError::Protocol("invalid AHP message".into()))?
+                    .into(),
+            ),
+            TransportMessage::Text(text) => Message::Text(text.into()),
+            TransportMessage::Binary(bytes) => Message::Binary(bytes.into()),
+        };
+        self.0
+            .send(frame)
+            .await
+            .map_err(|_| TransportError::Io("socket write failed".into()))
+    }
+
+    async fn recv(&mut self) -> Result<Option<TransportMessage>, TransportError> {
+        while let Some(frame) = self.0.next().await {
+            match frame.map_err(|_| TransportError::Io("socket read failed".into()))? {
+                Message::Text(text) => return Ok(Some(TransportMessage::Text(text.to_string()))),
+                Message::Binary(bytes) => return Ok(Some(TransportMessage::Binary(bytes.into()))),
+                Message::Close(_) => break,
+                _ => continue,
+            }
+        }
+        Ok(None)
+    }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        self.0
+            .close(None)
+            .await
+            .map_err(|_| TransportError::Io("socket close failed".into()))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use tokio::net::UnixListener;
+    use tokio_tungstenite::{
+        accept_hdr_async,
+        tungstenite::handshake::server::{Request, Response},
+    };
+
+    #[tokio::test]
+    async fn socket_upgrade_carries_the_encoded_token() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("host.sock");
+        let listener = UnixListener::bind(&path)?;
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let verify = |req: &Request, response: Response| {
+                assert_eq!(req.uri().query(), Some("tkn=fixture%26value"));
+                Ok(response)
+            };
+            let mut ws = accept_hdr_async(stream, verify).await.unwrap();
+            while let Some(Ok(message)) = ws.next().await {
+                if message.is_close() {
+                    break;
+                }
+            }
+        });
+        let entry = serde_json::from_value(serde_json::json!({"schemaVersion":2,"type":"editor",
+            "pid":1,"instanceId":"fixture","protocolVersion":"1.0.0","connectionToken":"fixture&value",
+            "endpoint":{"type":"socket","path":path}}))?;
+        Target::from_entry(entry)?.connect().await?.shutdown().await;
+        server.await?;
+        Ok(())
+    }
+}

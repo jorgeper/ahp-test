@@ -6,3 +6,11 @@ credentials*
 secrets*
 *.log
 .DS_Store
+!.env.example
+*.p12
+*.pfx
+id_*
+*.log.*
+*.kdbx
+*.tfvars
+logs/
