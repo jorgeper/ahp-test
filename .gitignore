@@ -1,0 +1,8 @@
+target/
+.env*
+*.pem
+*.key
+credentials*
+secrets*
+*.log
+.DS_Store
