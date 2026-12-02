@@ -70,6 +70,23 @@ impl Target {
         })
     }
 
+    pub fn label(&self) -> String {
+        if let Some(pid) = self.registry_pid {
+            let kind = if self.socket.is_some() {
+                "editor"
+            } else {
+                "standalone"
+            };
+            return format!("local {kind} · PID {pid}");
+        }
+        let url = Url::parse(&self.address).expect("validated address");
+        format!(
+            "{}:{} (WebSocket)",
+            url.host_str().unwrap_or("host"),
+            url.port_or_known_default().unwrap_or(80)
+        )
+    }
+
     pub fn query_secrets(&self) -> Vec<String> {
         let Ok(url) = Url::parse(&self.address) else {
             return vec![];

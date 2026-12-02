@@ -202,3 +202,83 @@ PY
 The first reply counted from one through twelve. The second produced 41 stdout reads, starting at 2.79 seconds and ending at 8.81 seconds. Both reached ready and completed. I stopped the foreground host with Ctrl+C.
 
 The client delegates the existing GitHub CLI credential in memory for the advertised Copilot resource. On macOS it verifies Microsoft's signing team and that the registered process owns the selected local endpoint before reading the credential. GitHub CLI manages the original credential. Other platforms and explicit addresses currently require sign-in on the host. This check used a discovered macOS standalone host.
+
+## Step 3 · Local terminal interface
+
+Two copies of the TUI connected to the same isolated macOS standalone host. The first created a Copilot session and received the reply `indigo lighthouse`. The second acquired the session in its list after the first send. Selecting it showed the same conversation. Both clients then showed the next turn, the pending tool call, and the result. The creating client can select an unsent draft immediately.
+
+### Two-client check
+
+I reused the temporary `work` repository from step 2. With the same environment and paths as that step, I ran the supervisor with a 30-second timeout:
+
+```sh
+exec code agent host --foreground --new-instance --idle-timeout 30 --user-data-dir "$VSCODE_PORTABLE/user-data" --server-data-dir "$PWD/server-data" >/dev/null 2>&1
+```
+
+In the client shell I used two independent terminals in a private tmux server. Here `check_dir` is the temporary directory and `AHP_TUI` is the built executable. The commands are grouped by interaction. I waited for the corresponding UI state between groups.
+
+```sh
+cd "$check_dir"
+export VSCODE_PORTABLE="$PWD/portable"
+socket=${check_dir##*/}
+tmux -L "$socket" new-session -d -s first -x 135 -y 34 "$AHP_TUI --cwd '$PWD/work' --log '$PWD/local-check.log'"
+tmux -L "$socket" new-session -d -s second -x 135 -y 34 "$AHP_TUI --cwd '$PWD/work'"
+
+tmux -L "$socket" send-keys -t first n
+tmux -L "$socket" send-keys -t first Tab
+tmux -L "$socket" send-keys -t first -l 'Reply with exactly the words indigo lighthouse. No tools.'
+tmux -L "$socket" send-keys -t first Enter
+tmux -L "$socket" capture-pane -pt second
+tmux -L "$socket" send-keys -t second Up
+
+tmux -L "$socket" send-keys -t first -l "Using a shell tool, run precisely this command to create a disposable test file: printf approved > $check_dir/approval-allowed.txt. Do not use any other command or file."
+tmux -L "$socket" send-keys -t first Enter
+tmux -L "$socket" capture-pane -pt second
+tmux -L "$socket" send-keys -t second y
+test "$(cat approval-allowed.txt)" = approved
+
+tmux -L "$socket" send-keys -t first -l "Using a shell tool, request this exact command once: printf denied > $check_dir/approval-denied.txt. If I deny it, stop and reply denied. No other commands."
+tmux -L "$socket" send-keys -t first Enter
+tmux -L "$socket" send-keys -t first d
+tmux -L "$socket" capture-pane -pt second
+test ! -e approval-denied.txt
+
+tmux -L "$socket" send-keys -t first -l 'Reply with exactly paper lantern. No tools.'
+tmux -L "$socket" send-keys -t first Enter
+tmux -L "$socket" send-keys -t first -l 'List the integers from 1 to 150, one sentence per integer. No tools.'
+tmux -L "$socket" send-keys -t first Enter
+tmux -L "$socket" send-keys -t first x
+tmux -L "$socket" capture-pane -pt first
+tmux -L "$socket" send-keys -t second Escape
+tmux -L "$socket" send-keys -t first C-c
+tmux -L "$socket" send-keys -t second q
+```
+
+For each file operation I subscribed to the selected chat independently and checked that `pending-confirmation.toolInput` contained exactly the requested `printf` command. The list marked the session with `!`, and the status line showed one session needing attention. The second client approved the first request, and both displayed the completed tool. On denial both showed cancellation, Copilot replied `denied`, and the denied file was absent. Typing `x` during the subsequent running turn produced the busy notice. Esc from the other client left the last turn in `cancelled` with no active turn.
+
+The stream fixture in `tests/fixtures/chat-stream.json` preserves the recorded markdown part, delta and completion for the paper-lantern turn. It uses normalized identifiers and omits unrelated history and metadata. The catalog test covers partial summary changes, unread and archived flags, and the overlapping running and input-needed bits.
+
+### Idle timeout and connection loss
+
+With three saved sessions and the last turn cancelled, the supervisor PID was still alive 35, 90, 180 and 300 seconds after both clients quit. Checking the PID once per second, I observed exit after 331.7 seconds. The client did not reconnect during the measurement. The installed server has a 300-second backend shutdown delay. The CLI treats that running backend as activity, then starts its supervisor idle timer after the backend exits.
+
+I restarted the same isolated host with the step 2 foreground command and ran:
+
+```sh
+"$AHP_TUI" --dump | jq '{sessions:(.sessions|length),savedTest:any(.sessions[];.title=="indigo lighthouse")}'
+"$AHP_TUI" --cwd "$PWD/work" --log "$PWD/content-check.log" --log-content
+```
+
+All three sessions survived. I selected the saved lighthouse session and sent `Reply with exactly amber grove. No tools.`. It replied `amber grove`. The ordinary log held event names and timestamps. With `--log-content` enabled the log also contained the sent and returned text. I stopped this test supervisor with Ctrl+C while the client was connected. The client restored the terminal, reported connection loss and exited with status 1.
+
+### Editor sessions
+
+I opened VS Code's Agents window on the disposable folder and queried the editor-owned host:
+
+```sh
+code --agents "$PWD/work"
+code agent ps --all --json | jq 'map({type:.host.type,count:(.sessions|length)})'
+"$AHP_TUI" --dump | jq '{protocol, providers:[.root.agents[].provider], sessions:(.sessions|length)}'
+```
+
+The last two commands used the normal VS Code registry with the test-only environment overrides unset. The editor socket advertised 1.2.0 and negotiated 1.0.0. Both clients returned an empty catalog. Opening the Agents window alone did not publish a session. The upstream editor scheme for host-backed Copilot sessions is `agent-host-copilotcli`, defined through `common/agentHostConnectionsService.ts`. Accessibility inspection of the actual Agents window timed out, so the comparison after a *submitted editor-authored turn* is still open. Cross-client creation and live updates were verified using the two TUIs.

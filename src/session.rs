@@ -13,6 +13,7 @@ pub struct Host<'a> {
     pub root: RootState,
     pub events: ClientEventStream,
     directory: Option<String>,
+    authenticated: bool,
     pub provider: String,
 }
 
@@ -36,6 +37,10 @@ impl<'a> Host<'a> {
             )
             .await
             .map_err(|e| auth.error("initialize", e))?;
+        ensure!(
+            SUPPORTED_PROTOCOL_VERSIONS.contains(&init.protocol_version.as_str()),
+            "host selected an unsupported protocol version"
+        );
         let snapshot = snapshot(client, &auth, ROOT_RESOURCE_URI).await?;
         let SnapshotState::Root(root) = snapshot.state else {
             bail!("host omitted its agents")
@@ -60,40 +65,54 @@ impl<'a> Host<'a> {
             root: *root,
             provider: provider.into(),
             directory,
+            authenticated: false,
         })
     }
 
-    pub async fn create(&mut self) -> Result<String> {
+    async fn sign_in(&mut self, provider: &str, challenged: bool) -> Result<bool> {
         let agent = self
             .root
             .agents
             .iter()
-            .find(|a| a.provider == self.provider)
+            .find(|a| a.provider == provider)
             .context("the requested provider is unavailable on this host")?;
-        let resources = agent.protected_resources.clone().unwrap_or_default();
+        if !matches!(provider, "copilot" | "copilotcli") {
+            return Ok(false);
+        }
+        let resources = agent.protected_resources.as_deref().unwrap_or_default();
+        if !challenged
+            && (self.authenticated
+                || !agent.models.is_empty()
+                || !resources.iter().any(|r| r.required.unwrap_or(true)))
+        {
+            return Ok(false);
+        }
+        self.auth
+            .authenticate(self.client, self.target, resources)
+            .await?;
+        self.authenticated = true;
+        Ok(true)
+    }
+
+    pub async fn create(&mut self) -> Result<String> {
+        let provider = self.provider.clone();
+        let signed_in = self.sign_in(&provider, false).await?;
         let uri = format!("ahp-session:/{}", Uuid::new_v4());
         let mut params = json!({"channel":uri,"provider":self.provider});
         if let Some(dir) = &self.directory {
             params["workingDirectories"] = json!([dir]);
-        }
-        let copilot = matches!(self.provider.as_str(), "copilot" | "copilotcli");
-        let signed_in = copilot
-            && agent.models.is_empty()
-            && resources.iter().any(|r| r.required.unwrap_or(true));
-        if signed_in {
-            self.auth
-                .authenticate(self.client, self.target, &resources)
-                .await?;
         }
         match self
             .client
             .request::<_, Value>("createSession", &params)
             .await
         {
-            Err(ahp::ClientError::Rpc(rpc)) if rpc.code == -32007 && copilot && !signed_in => {
-                self.auth
-                    .authenticate(self.client, self.target, &resources)
-                    .await?;
+            Err(ahp::ClientError::Rpc(rpc))
+                if rpc.code == -32007
+                    && matches!(provider.as_str(), "copilot" | "copilotcli")
+                    && !signed_in =>
+            {
+                self.sign_in(&provider, true).await?;
                 self.client
                     .request::<_, Value>("createSession", &params)
                     .await
@@ -175,8 +194,9 @@ impl<'a> Host<'a> {
         result
     }
 
-    pub async fn send(&self, chat: &ChatState, text: &str) -> Result<String> {
+    pub async fn send(&mut self, provider: &str, chat: &ChatState, text: &str) -> Result<String> {
         ensure!(chat.active_turn.is_none(), "a turn is already running");
+        self.sign_in(provider, false).await?;
         let id = Uuid::new_v4().to_string();
         self.dispatch(&chat.resource, json!({"type":"chat/turnStarted","turnId":id,
             "startedAt":jiff::Timestamp::now().to_string(),"message":{"text":text,"origin":{"kind":"user"}}})).await?;
@@ -261,7 +281,9 @@ pub async fn prompt(host: &mut Host<'_>, prompt: &str) -> Result<()> {
     let uri = host.create().await?;
     let mut open = host.select(&uri).await?;
     let mut ready = false;
-    let id = host.send(&open.chat, prompt).await?;
+    let id = host
+        .send(&open.session.provider, &open.chat, prompt)
+        .await?;
     let mut printed = 0;
     loop {
         let ev = tokio::time::timeout(Duration::from_secs(120), host.events.recv())

@@ -51,6 +51,16 @@ pub async fn read(client: &Client, target: &Target) -> Result<Value> {
         .pointer_mut("/snapshot/state")
         .context("host omitted the root snapshot")?
         .take();
+    let sessions = list_sessions(client).await?;
+    let mut dump = json!({
+        "protocol": {"advertised":target.advertised_version, "offered":SUPPORTED_PROTOCOL_VERSIONS,
+            "negotiated":init.protocol_version}, "root":root, "sessions":sessions
+    });
+    redact(&mut dump, &target.query_secrets());
+    Ok(dump)
+}
+
+pub async fn list_sessions(client: &Client) -> Result<Vec<Value>> {
     let mut sessions = Vec::new();
     let mut cursor = None;
     let mut seen = HashSet::new();
@@ -75,12 +85,7 @@ pub async fn read(client: &Client, target: &Target) -> Result<Value> {
         );
         cursor = Some(next);
     }
-    let mut dump = json!({
-        "protocol": {"advertised":target.advertised_version, "offered":SUPPORTED_PROTOCOL_VERSIONS,
-            "negotiated":init.protocol_version}, "root":root, "sessions":sessions
-    });
-    redact(&mut dump, &target.query_secrets());
-    Ok(dump)
+    Ok(sessions)
 }
 
 // Extension metadata can contain credentials. Never echo handshake credentials,

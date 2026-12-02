@@ -1,0 +1,58 @@
+{
+  "chat": {
+    "resource": "ahp-chat:/fixture",
+    "title": "",
+    "status": 1,
+    "modifiedAt": "2026-12-02T07:43:26.223Z",
+    "turns": []
+  },
+  "actions": [
+    {
+      "channel": "ahp-chat:/fixture",
+      "serverSeq": 1,
+      "action": {
+        "type": "chat/turnStarted",
+        "turnId": "turn",
+        "startedAt": "2026-12-02T07:45:06.633586Z",
+        "message": {
+          "text": "Reply with exactly paper lantern. No tools.",
+          "origin": {
+            "kind": "user"
+          }
+        }
+      }
+    },
+    {
+      "channel": "ahp-chat:/fixture",
+      "serverSeq": 2,
+      "action": {
+        "type": "chat/responsePart",
+        "turnId": "turn",
+        "part": {
+          "kind": "markdown",
+          "id": "part0",
+          "content": "paper"
+        }
+      }
+    },
+    {
+      "channel": "ahp-chat:/fixture",
+      "serverSeq": 3,
+      "action": {
+        "type": "chat/delta",
+        "turnId": "turn",
+        "partId": "part0",
+        "content": " lantern"
+      }
+    },
+    {
+      "channel": "ahp-chat:/fixture",
+      "serverSeq": 4,
+      "action": {
+        "type": "chat/turnComplete",
+        "turnId": "turn",
+        "duration": 1128
+      }
+    }
+  ]
+}
