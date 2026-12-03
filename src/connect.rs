@@ -34,7 +34,9 @@ impl Target {
             "WebSocket addresses must omit user information and fragments"
         );
         Ok(Self {
-            address: address.into(),
+            // As the URL standard writes it, not as it was typed: `ws://host:1?tkn=…`, which is how the host
+            // prints its own address, has no path, and sent as it stands the host answers HTTP 400.
+            address: url.into(),
             socket: None,
             registry_pid: None,
             advertised_version: None,

@@ -75,7 +75,8 @@ async fn host(listener: TcpListener) -> Result<Vec<Value>> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_app_lists_opens_and_sends_through_the_core() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let address = format!("ws://{}/?tkn=fixture-token", listener.local_addr()?);
+    // No slash before the question mark: this is how the host prints its own address.
+    let address = format!("ws://{}?tkn=fixture-token", listener.local_addr()?);
     let host = tokio::spawn(host(listener));
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
