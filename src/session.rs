@@ -15,6 +15,8 @@ pub struct Host<'a> {
     directory: Option<String>,
     authenticated: bool,
     pub provider: String,
+    /// The protocol version the host chose.
+    pub protocol: String,
 }
 
 impl<'a> Host<'a> {
@@ -66,6 +68,7 @@ impl<'a> Host<'a> {
             provider: provider.into(),
             directory,
             authenticated: false,
+            protocol: init.protocol_version,
         })
     }
 
@@ -94,12 +97,42 @@ impl<'a> Host<'a> {
         Ok(true)
     }
 
+    /// The folder new sessions start in, as the host names it.
+    pub fn directory(&self) -> Option<&str> {
+        self.directory.as_deref()
+    }
+
     pub async fn create(&mut self) -> Result<String> {
-        let provider = self.provider.clone();
+        self.create_with(None, None, None).await
+    }
+
+    /// Creates a session with another agent or in another folder than the ones this run was started with.
+    pub async fn create_with(
+        &mut self,
+        uri: Option<String>,
+        provider: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<String> {
+        let provider = provider.unwrap_or(&self.provider).to_string();
+        let directory = match cwd {
+            Some(path) => Some(directory_uri(path)?),
+            None => self.directory.clone(),
+        };
         let signed_in = self.sign_in(&provider, false).await?;
-        let uri = format!("ahp-session:/{}", Uuid::new_v4());
-        let mut params = json!({"channel":uri,"provider":self.provider});
-        if let Some(dir) = &self.directory {
+        let uri = match uri {
+            // An address the app chose: it must be a session's and nothing else.
+            Some(uri) => {
+                ensure!(
+                    uri.strip_prefix("ahp-session:/")
+                        .is_some_and(|id| Uuid::parse_str(id).is_ok()),
+                    "that is not a new session's address"
+                );
+                uri
+            }
+            None => format!("ahp-session:/{}", Uuid::new_v4()),
+        };
+        let mut params = json!({"channel":uri,"provider":provider});
+        if let Some(dir) = &directory {
             params["workingDirectories"] = json!([dir]);
         }
         match self
@@ -194,12 +227,26 @@ impl<'a> Host<'a> {
         result
     }
 
-    pub async fn send(&mut self, provider: &str, chat: &ChatState, text: &str) -> Result<String> {
+    pub async fn send(
+        &mut self,
+        provider: &str,
+        chat: &ChatState,
+        text: &str,
+        model: Option<&str>,
+    ) -> Result<String> {
         ensure!(chat.active_turn.is_none(), "a turn is already running");
         self.sign_in(provider, false).await?;
         let id = Uuid::new_v4().to_string();
-        self.dispatch(&chat.resource, json!({"type":"chat/turnStarted","turnId":id,
-            "startedAt":jiff::Timestamp::now().to_string(),"message":{"text":text,"origin":{"kind":"user"}}})).await?;
+        let mut message = json!({"text":text,"origin":{"kind":"user"}});
+        if let Some(model) = model {
+            message["model"] = json!({"id":model});
+        }
+        self.dispatch(
+            &chat.resource,
+            json!({"type":"chat/turnStarted","turnId":id,
+            "startedAt":jiff::Timestamp::now().to_string(),"message":message}),
+        )
+        .await?;
         Ok(id)
     }
 
@@ -282,7 +329,7 @@ pub async fn prompt(host: &mut Host<'_>, prompt: &str) -> Result<()> {
     let mut open = host.select(&uri).await?;
     let mut ready = false;
     let id = host
-        .send(&open.session.provider, &open.chat, prompt)
+        .send(&open.session.provider, &open.chat, prompt, None)
         .await?;
     let mut printed = 0;
     loop {

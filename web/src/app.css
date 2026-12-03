@@ -1,0 +1,288 @@
+/* What is this app's own: how tofu's pieces and the proposed ones are put together here. */
+@import "tofu/tofu.css";
+@import "./proposed.css";
+
+/* ---------- The bars ---------- */
+
+/* Both bars are one height, so the line under them runs straight across the window. */
+.bar-row {
+  display: flex;
+  gap: var(--t-1);
+  max-width: none;
+  min-height: 40px;
+}
+
+.bar-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--t-2);
+  line-height: 1.25;
+}
+
+.bar-title > b {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-title > small {
+  overflow: hidden;
+  color: var(--t-muted);
+  font-size: var(--t-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Back to the list only where the list is not beside the conversation. */
+@media (min-width: 760px) {
+  .only-phone {
+    display: none;
+  }
+}
+
+@media (max-width: 759.98px) {
+  .not-phone {
+    display: none;
+  }
+}
+
+.count {
+  font: 600 var(--t-text-sm) / 1 var(--t-font);
+}
+
+/* ---------- The list of sessions ---------- */
+
+@media (min-width: 760px) {
+  .t-app-list {
+    width: 320px;
+  }
+}
+
+.list-filter {
+  display: flex;
+  padding: var(--t-2) var(--t-3) var(--t-1);
+}
+
+.list-filter > .t-seg {
+  width: 100%;
+}
+
+.list-filter > .t-seg > button {
+  flex: 1;
+}
+
+/* A session's folder, as a tile in a colour of its own, so sessions in one project are seen together. */
+.folder-tile {
+  font: 700 var(--t-text-sm) / 1 var(--t-font);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.t-item.unread .t-item-title {
+  font-weight: 700;
+}
+
+.t-item .t-item-end {
+  align-self: flex-start;
+  padding-top: 3px;
+  font-size: var(--t-text-sm);
+}
+
+.t-item .t-item-sub.warn {
+  color: var(--t-warn);
+}
+
+.t-item .t-item-sub.danger {
+  color: var(--t-danger);
+}
+
+.t-item-end .t-spinner {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+}
+
+.dot-new {
+  background: var(--t-accent);
+}
+
+.list-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  padding: var(--t-2) var(--t-4) calc(env(safe-area-inset-bottom) + var(--t-2));
+  border-top: 0.5px solid var(--t-hair);
+  color: var(--t-muted);
+  font-size: var(--t-text-sm);
+}
+
+.list-foot > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- The conversation ---------- */
+
+.t-app-main > .t-app-scroll {
+  scroll-behavior: auto;
+}
+
+.working {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  color: var(--t-muted);
+  font-size: var(--t-text-md);
+}
+
+.working > .t-spinner {
+  width: 15px;
+  height: 15px;
+  border-width: 2px;
+}
+
+.composer-wrap {
+  width: 100%;
+  max-width: var(--t-col);
+  margin: 0 auto;
+  padding: 0 var(--t-4) calc(env(safe-area-inset-bottom) + var(--t-2));
+}
+
+.composer-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--t-3);
+  padding: 6px var(--t-2) 0;
+  color: var(--t-muted);
+  font-size: var(--t-text-xs);
+}
+
+.composer-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- A new session ---------- */
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--t-4);
+  min-height: 100%;
+  max-width: var(--t-col);
+  margin: 0 auto;
+  padding: var(--t-6) var(--t-4);
+  text-align: center;
+}
+
+.welcome > h1 {
+  margin: 0;
+  font: var(--t-title-weight) var(--t-text-xl) / 1.2 var(--t-font-title);
+  letter-spacing: -0.02em;
+}
+
+.welcome > p {
+  max-width: 460px;
+  margin: 0;
+  color: var(--t-muted);
+}
+
+.welcome-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--t-2);
+}
+
+.welcome-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--t-2);
+  max-width: 560px;
+}
+
+/* ---------- The side pane ---------- */
+
+.side-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--t-3);
+  padding: var(--t-3);
+}
+
+.side-body .t-empty {
+  margin: var(--t-5) auto;
+}
+
+.side-file > summary {
+  font-family: var(--t-mono);
+  font-size: var(--t-text-sm);
+}
+
+.side-file .p-diff-head {
+  display: none;
+}
+
+.shortcuts kbd + kbd {
+  margin-left: var(--t-1);
+}
+
+.welcome-picks .t-select {
+  width: auto;
+}
+
+.welcome .t-banner {
+  text-align: left;
+}
+
+/* Stop: a square, where Send has an arrow. */
+.stop-square {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.side-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--t-2);
+  padding: 0 var(--t-1);
+  color: var(--t-muted);
+  font-size: var(--t-text-sm);
+}
+
+.side-label {
+  padding: 0 var(--t-1);
+  color: var(--t-muted);
+  font-size: var(--t-text-sm);
+  font-weight: 600;
+}
+
+/* ---------- Connecting to a host ---------- */
+
+.connect .connect-fields {
+  width: min(100%, 460px);
+  text-align: left;
+}
+
+.connect .t-banner {
+  width: min(100%, 460px);
+}
+
+.welcome-picks .folder-input {
+  width: min(100%, 300px);
+  font-family: var(--t-mono);
+}

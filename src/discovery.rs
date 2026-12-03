@@ -148,6 +148,20 @@ pub fn find() -> Result<Vec<Entry>> {
     entries(&user_data_dirs()?, alive)
 }
 
+/// For an app, which cannot be asked at a prompt: the host started on its own before one inside an editor
+/// window, since that one goes away with its window.
+pub fn first(mut entries: Vec<Entry>) -> Result<Entry> {
+    ensure!(
+        !entries.is_empty(),
+        "no agent host is running on this computer; start one with `code agent host`, or give an address"
+    );
+    let at = entries
+        .iter()
+        .position(|e| matches!(e.kind, Kind::Standalone))
+        .unwrap_or(0);
+    Ok(entries.remove(at))
+}
+
 pub fn choose(mut entries: Vec<Entry>) -> Result<Entry> {
     ensure!(
         !entries.is_empty(),

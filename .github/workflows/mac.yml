@@ -1,0 +1,47 @@
+# Builds Agents.app on a Mac for every push, and keeps it with the run to download and try.
+# This is also the check that the Swift compiles: it cannot be built on Linux.
+name: mac
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Check the page
+        run: cd web && bun install --frozen-lockfile && bun run typecheck
+      - name: Test the core
+        run: cargo test --locked
+      - name: Build the app
+        run: UNIVERSAL=1 mac/build.sh
+      # Opens the app that was just built and checks it is still running a few seconds later, with a picture
+      # of the screen kept with the run. With no host kept, it should be asking where one is.
+      - name: Launch it
+        run: |
+          open "$PWD/build/Agents.app"
+          sleep 8
+          screencapture -x build/launch.png || true
+          pgrep -x Agents
+          pkill -x Agents || true
+      - name: Pack it
+        run: cd build && ditto -c -k --keepParent Agents.app Agents.zip && shasum -a 256 Agents.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agents-app
+          path: |
+            build/Agents.zip
+            build/SHA256SUMS.txt
+            build/launch.png
+          if-no-files-found: ignore

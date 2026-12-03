@@ -126,7 +126,7 @@ impl App<'_, '_> {
                 ensure!(self.sending.is_none(), "a turn is already running");
                 let id = self
                     .host
-                    .send(&open.session.provider, &open.chat, &text)
+                    .send(&open.session.provider, &open.chat, &text, None)
                     .await?;
                 self.sending = Some((chat, id));
                 self.log

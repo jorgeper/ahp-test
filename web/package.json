@@ -1,0 +1,21 @@
+{
+  "name": "ahp-web",
+  "version": "0.0.0",
+  "description": "The web interface for the agent host client: what the Mac app shows in its window. It also runs in a browser, against the core or against a mock.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mock": "bun scripts/mock.ts",
+    "dev": "bun scripts/dev.ts",
+    "fakehost": "bun scripts/fakehost.ts",
+    "build": "bun scripts/build.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "tofu": "github:jorgeper/tofu#v0.8.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  }
+}

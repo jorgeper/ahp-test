@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agents</title>
+<script>try{var d=document.documentElement,t=localStorage.getItem("tofu-theme"),m=localStorage.getItem("tofu-motion");if(t==="light"||t==="dark")d.dataset.theme=t;if(m==="full"||m==="reduced"||m==="off")d.dataset.motion=m}catch(e){}</script>
+<link rel="stylesheet" href="./src/app.css">
+<script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+<!-- The sessions in a list, the one open beside it, and more about it in a third pane when asked for. On a
+     phone the list and the conversation take turns. -->
+<div class="t-app fill" id="app" data-show="list">
+  <aside class="t-app-list">
+    <header class="t-bar solid">
+      <div class="t-bar-in bar-row">
+        <button class="t-me" id="me" type="button" aria-label="You, and settings">
+          <span class="t-avatar">AL</span>
+          <span>Agents</span>
+          <span class="t-dot ok" id="me-dot" title="Connected"></span>
+          <tofu-icon class="t-me-caret" name="chevron-down"></tofu-icon>
+        </button>
+        <span class="t-spacer"></span>
+        <button class="t-btn icon quiet" id="find" type="button" aria-label="Find (⌘K)" title="Find (⌘K)"><tofu-icon name="search"></tofu-icon></button>
+        <button class="t-btn icon quiet" id="new" type="button" aria-label="New session (N)" title="New session (N)"><tofu-icon name="add"></tofu-icon></button>
+      </div>
+    </header>
+    <div class="list-filter" id="filter"></div>
+    <div class="t-app-scroll" id="sessions"></div>
+    <footer class="list-foot" id="hostline"></footer>
+  </aside>
+  <section class="t-app-main">
+    <header class="t-bar solid"><div class="t-bar-in bar-row" id="head"></div></header>
+    <div id="strip"></div>
+    <div class="t-app-scroll" id="scroll"><div id="thread"></div></div>
+    <div class="composer-wrap" id="composer"></div>
+  </section>
+  <aside class="p-app-side" id="side" hidden></aside>
+</div>
+</body>
+</html>

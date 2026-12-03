@@ -31,6 +31,7 @@ dependencies = [
  "futures-util",
  "jiff",
  "nix",
+ "percent-encoding",
  "ratatui",
  "serde",
  "serde_json",

@@ -1,0 +1,14 @@
+{
+  "chat": { "resource": "ahp-chat:/fixture", "title": "", "status": 1, "modifiedAt": "2026-12-02T07:43:26.223Z", "turns": [] },
+  "actions": [
+    { "channel": "ahp-chat:/fixture", "serverSeq": 1, "action": { "type": "chat/turnStarted", "turnId": "turn", "startedAt": "2026-12-02T07:45:06.633586Z", "message": { "text": "Run the tests.", "origin": { "kind": "user" } } } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 2, "action": { "type": "chat/responsePart", "turnId": "turn", "part": { "kind": "reasoning", "id": "think", "content": "They want the tests" } } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 3, "action": { "type": "chat/reasoning", "turnId": "turn", "partId": "think", "content": " run.", "duration": 2000 } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 4, "action": { "type": "chat/toolCallStart", "turnId": "turn", "toolCallId": "call", "toolName": "run_in_terminal", "displayName": "Run in terminal" } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 5, "action": { "type": "chat/toolCallReady", "turnId": "turn", "toolCallId": "call", "invocationMessage": "Running the tests", "toolInput": "{\"command\":\"bun test\"}", "confirmationTitle": "Run in terminal", "options": [ { "id": "once", "label": "Allow", "kind": "approve" }, { "id": "session", "label": "Allow in this session", "kind": "approve" }, { "id": "no", "label": "Deny", "kind": "deny" } ] } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 6, "action": { "type": "chat/toolCallConfirmed", "turnId": "turn", "toolCallId": "call", "approved": true, "confirmed": "user-action", "selectedOptionId": "once" } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 7, "action": { "type": "chat/toolCallComplete", "turnId": "turn", "toolCallId": "call", "result": { "success": true, "pastTenseMessage": "Ran the tests", "content": [ { "type": "text", "text": "\u001b[32m2 pass\u001b[0m\r\ntoken hunter2hunter2\n" } ] } } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 8, "action": { "type": "chat/responsePart", "turnId": "turn", "part": { "kind": "markdown", "id": "say", "content": "Both tests pass." } } },
+    { "channel": "ahp-chat:/fixture", "serverSeq": 9, "action": { "type": "chat/turnComplete", "turnId": "turn", "duration": 6400 } }
+  ]
+}

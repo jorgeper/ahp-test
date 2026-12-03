@@ -24,6 +24,17 @@ impl Auth {
         text
     }
 
+    /// Text for the person's own screen. Only the credentials this client holds are masked: an answer may
+    /// well talk about tokens, and `safe`, which is for logs, would blank all of it.
+    pub fn shown(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for secret in &self.secrets {
+            text = text.replace(secret, "[redacted]");
+        }
+        text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+        text
+    }
+
     pub fn error(&self, method: &str, err: ClientError) -> anyhow::Error {
         if let ClientError::Rpc(rpc) = err {
             anyhow::anyhow!("{method}: {} (AHP {})", self.safe(&rpc.message), rpc.code)

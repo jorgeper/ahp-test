@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app's icon: a list of sessions, one of them waiting for an answer. mac/icon.png is this, drawn at 1024. -->
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eeeef1"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#paper)"/>
+  <rect x="100.500" y="100.500" width="823" height="823" rx="185.500" fill="none" stroke="#000" stroke-opacity="0.08"/>
+  <rect x="236" y="268" width="552" height="136" rx="44" fill="#1c1c1e" fill-opacity="0.10"/>
+  <rect x="236" y="444" width="552" height="136" rx="44" fill="#3a70d2"/>
+  <circle cx="304" cy="512" r="26" fill="#ffffff"/>
+  <rect x="356" y="494" width="300" height="36" rx="18" fill="#ffffff" fill-opacity="0.92"/>
+  <rect x="236" y="620" width="552" height="136" rx="44" fill="#1c1c1e" fill-opacity="0.10"/>
+  <rect x="284" y="318" width="330" height="36" rx="18" fill="#1c1c1e" fill-opacity="0.28"/>
+  <rect x="284" y="670" width="250" height="36" rx="18" fill="#1c1c1e" fill-opacity="0.28"/>
+</svg>

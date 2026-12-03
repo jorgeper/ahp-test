@@ -8,8 +8,8 @@ use std::io::ErrorKind;
 use std::net::IpAddr;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::{
-    WebSocketStream, client_async,
-    tungstenite::{Error as WsError, Message},
+    WebSocketStream, client_async, connect_async,
+    tungstenite::{Error as WsError, Message, client::IntoClientRequest, http::HeaderValue},
 };
 use url::Url;
 
@@ -18,6 +18,8 @@ pub struct Target {
     pub(crate) socket: Option<String>,
     pub(crate) registry_pid: Option<u32>,
     pub advertised_version: Option<String>,
+    /// A dev tunnel access token, sent as a header so the tunnel lets the connection through.
+    pub(crate) tunnel_token: Option<String>,
 }
 
 impl Target {
@@ -36,6 +38,7 @@ impl Target {
             socket: None,
             registry_pid: None,
             advertised_version: None,
+            tunnel_token: None,
         })
     }
 
@@ -67,7 +70,62 @@ impl Target {
             socket,
             registry_pid: Some(entry.pid),
             advertised_version: Some(entry.protocol_version),
+            tunnel_token: None,
         })
+    }
+
+    /// Adds the access token of the dev tunnel the address goes through.
+    pub fn through_tunnel(mut self, token: Option<String>) -> Result<Self> {
+        let token = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        if let Some(token) = &token {
+            let url =
+                Url::parse(&self.address).map_err(|_| anyhow!("invalid WebSocket address"))?;
+            ensure!(
+                self.socket.is_none() && url.scheme() == "wss",
+                "a tunnel access token is only sent over wss://"
+            );
+            ensure!(
+                token.bytes().all(|b| b.is_ascii_graphic()),
+                "the tunnel access token has characters a header cannot carry"
+            );
+        }
+        self.tunnel_token = token;
+        Ok(self)
+    }
+
+    /// The host's name, how it is reached, and what kind of host it is, in words for the interface.
+    pub fn describe(&self) -> (String, String, String) {
+        if self.registry_pid.is_some() {
+            let kind = if self.socket.is_some() {
+                "Editor host"
+            } else {
+                "Standalone host"
+            };
+            return ("This computer".into(), "Local".into(), kind.into());
+        }
+        let url = Url::parse(&self.address).expect("validated address");
+        let host = url.host_str().unwrap_or("host").to_string();
+        let local = matches!(host.as_str(), "127.0.0.1" | "[::1]" | "localhost");
+        let via = if host.ends_with(".devtunnels.ms") {
+            "Dev tunnel"
+        } else if local {
+            "Forwarded port"
+        } else if url.scheme() == "wss" {
+            "Secure WebSocket"
+        } else {
+            "WebSocket"
+        };
+        // A tunnel's address starts with its name, and that is the part a person recognises.
+        let name = if host.ends_with(".devtunnels.ms") {
+            host.split('.').next().unwrap_or(&host).to_string()
+        } else if local {
+            format!("localhost:{}", url.port_or_known_default().unwrap_or(80))
+        } else {
+            host
+        };
+        (name, via.into(), "Remote host".into())
     }
 
     pub fn label(&self) -> String {
@@ -96,6 +154,7 @@ impl Target {
                 matches!(name.as_ref(), "tkn" | "token" | "access_token") && !value.is_empty()
             })
             .map(|(_, value)| value.into_owned())
+            .chain(self.tunnel_token.clone())
             .collect()
     }
 
@@ -109,6 +168,20 @@ impl Target {
                 .await
                 .map_err(handshake_error)?;
             open(SocketTransport(ws)).await
+        } else if let Some(token) = &self.tunnel_token {
+            // Dev tunnels let a request through, and skip their warning page, when it carries this header.
+            let mut request = self
+                .address
+                .as_str()
+                .into_client_request()
+                .map_err(|_| anyhow!("invalid WebSocket address"))?;
+            request.headers_mut().insert(
+                "X-Tunnel-Authorization",
+                HeaderValue::from_str(&format!("tunnel {token}"))
+                    .map_err(|_| anyhow!("the tunnel access token cannot be sent as a header"))?,
+            );
+            let (stream, _) = connect_async(request).await.map_err(handshake_error)?;
+            open(WebSocketTransport::from_stream(stream)).await
         } else {
             let transport = WebSocketTransport::connect(&self.address)
                 .await
@@ -131,6 +204,11 @@ fn handshake_error(error: WsError) -> anyhow::Error {
     match error {
         WsError::Http(response) if response.status().as_u16() == 403 => {
             anyhow!("the host refused the connection token (HTTP 403)")
+        }
+        WsError::Http(response) if response.status().as_u16() == 401 => {
+            anyhow!(
+                "the tunnel refused the connection: its access token is missing, wrong or expired (HTTP 401)"
+            )
         }
         WsError::Http(response) => anyhow!(
             "WebSocket handshake refused (HTTP {})",
