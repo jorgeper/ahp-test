@@ -83,11 +83,7 @@ impl<'a> Host<'a> {
             return Ok(false);
         }
         let resources = agent.protected_resources.as_deref().unwrap_or_default();
-        if !challenged
-            && (self.authenticated
-                || !agent.models.is_empty()
-                || !resources.iter().any(|r| r.required.unwrap_or(true)))
-        {
+        if !challenged && (self.authenticated || !needs_sign_in(agent)) {
             return Ok(false);
         }
         self.auth
@@ -95,6 +91,27 @@ impl<'a> Host<'a> {
             .await?;
         self.authenticated = true;
         Ok(true)
+    }
+
+    /// Signs Copilot in with the GitHub CLI's credential as soon as the host is reached, when the host says
+    /// it still needs one, so the app does not first claim it is signed out. Only a verified local host is
+    /// handed the credential; anywhere else this fails and the agent stays as the host says it is.
+    pub async fn sign_in_ahead(&mut self) -> Result<()> {
+        let waiting = self
+            .root
+            .agents
+            .iter()
+            .find(|a| matches!(a.provider.as_str(), "copilot" | "copilotcli") && needs_sign_in(a))
+            .map(|a| a.provider.clone());
+        if let Some(provider) = waiting {
+            self.sign_in(&provider, false).await?;
+        }
+        Ok(())
+    }
+
+    /// Whether this client has already handed Copilot its credential on this connection.
+    pub fn delegated(&self) -> bool {
+        self.authenticated
     }
 
     /// The folder new sessions start in, as the host names it.
@@ -258,6 +275,17 @@ impl<'a> Host<'a> {
             .map_err(|e| self.auth.error("dispatchAction", e))?;
         Ok(())
     }
+}
+
+/// What the host says about an agent: no models yet, and a resource it will not work without.
+pub fn needs_sign_in(agent: &AgentInfo) -> bool {
+    agent.models.is_empty()
+        && agent
+            .protected_resources
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.required.unwrap_or(true))
 }
 
 fn directory_uri(path: &str) -> Result<String> {

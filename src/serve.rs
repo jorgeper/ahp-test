@@ -186,7 +186,7 @@ impl Serve<'_, '_> {
         }
         let host = json!({"type":"host",
             "host":view::host(self.host.target, &self.host.protocol),
-            "agents":view::agents(&self.host.root, auth),
+            "agents":view::agents(&self.host.root, auth, self.host.delegated()),
             "agent":self.host.provider,
             "folders":folders});
         if self.written.host.as_ref() != Some(&host) {
@@ -523,6 +523,13 @@ impl Serve<'_, '_> {
     }
 
     async fn run(&mut self, mut lines: mpsc::Receiver<String>) -> Result<()> {
+        // Before anything is drawn, so the app does not show Copilot as signed out for a moment first.
+        if let Err(e) = self.host.sign_in_ahead().await {
+            self.notice(
+                &format!("Copilot could not be signed in from here: {e}"),
+                None,
+            )?;
+        }
         let items = dump::list_sessions(self.host.client).await?;
         for item in items.into_iter().rev() {
             self.insert(serde_json::from_value(item).context("invalid session summary")?);

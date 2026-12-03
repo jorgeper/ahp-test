@@ -143,7 +143,9 @@ pub fn host(target: &Target, protocol: &str) -> HostInfo {
     }
 }
 
-pub fn agents(root: &RootState, auth: &Auth) -> Vec<Agent> {
+/// `delegated` is true once this client has signed Copilot in itself: the host may list its models a moment
+/// later, and until then it is still signed in.
+pub fn agents(root: &RootState, auth: &Auth, delegated: bool) -> Vec<Agent> {
     root.agents
         .iter()
         .map(|a| Agent {
@@ -157,13 +159,8 @@ pub fn agents(root: &RootState, auth: &Auth) -> Vec<Agent> {
                     name: auth.shown(&m.name),
                 })
                 .collect(),
-            signed_in: !a.models.is_empty()
-                || !a
-                    .protected_resources
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|r| r.required.unwrap_or(true)),
+            signed_in: !crate::session::needs_sign_in(a)
+                || (delegated && matches!(a.provider.as_str(), "copilot" | "copilotcli")),
         })
         .collect()
 }
@@ -636,6 +633,25 @@ mod tests {
             each(&recording.chat, i);
         }
         recording.chat
+    }
+
+    #[test]
+    fn copilot_is_signed_in_once_this_client_has_handed_it_a_credential() {
+        let resource = json!([{"resource":"https://api.github.com","authorization_servers":[],"required":true}]);
+        let root: RootState = serde_json::from_value(json!({"agents":[
+            {"provider":"copilotcli","displayName":"Copilot","description":"","models":[],"protectedResources":resource},
+            {"provider":"claude","displayName":"Claude","description":"","models":[],"protectedResources":resource},
+            {"provider":"codex","displayName":"Codex","description":"","models":[]},
+        ]}))
+        .unwrap();
+        let signed_in = |delegated| -> Vec<bool> {
+            agents(&root, &auth(), delegated)
+                .iter()
+                .map(|a| a.signed_in)
+                .collect()
+        };
+        assert_eq!(signed_in(false), [false, false, true]);
+        assert_eq!(signed_in(true), [true, false, true]);
     }
 
     #[test]

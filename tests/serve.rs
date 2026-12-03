@@ -14,8 +14,15 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 const SESSION: &str = "ahp-session:/fixture";
 const CHAT: &str = "ahp-chat:/fixture";
 
-/// The host's side: answers what the client asks, and plays one short answer when a turn is started.
-async fn host(listener: TcpListener) -> Result<Vec<Value>> {
+fn copilot(models: Value) -> Value {
+    json!([{"provider":"copilotcli","displayName":"Copilot","description":"","models":models,
+        "protectedResources":[{"resource":"https://api.github.com","resource_name":"GitHub",
+            "authorization_servers":["https://github.com/login/oauth"],"required":true}]}])
+}
+
+/// The host's side: answers what the client asks, and plays one short answer when a turn is started. It
+/// returns the actions dispatched to it, and each sign-in it was sent as `{"authenticate": resource}`.
+async fn host(listener: TcpListener, agents: Value) -> Result<Vec<Value>> {
     let (stream, _) = listener.accept().await?;
     let mut socket = accept_async(stream).await?;
     let mut dispatched = Vec::new();
@@ -34,8 +41,7 @@ async fn host(listener: TcpListener) -> Result<Vec<Value>> {
                 {"protocolVersion":"1.0.0","serverSeq":0,"snapshots":[],"defaultDirectory":"file:///c%3A/work"}})),
             "subscribe" => {
                 let state = match channel {
-                    "ahp-root://" => json!({"agents":[{"provider":"copilotcli","displayName":"Copilot",
-                        "description":"","models":[{"id":"m1","provider":"copilotcli","name":"Model One"}]}]}),
+                    "ahp-root://" => json!({"agents":agents}),
                     SESSION => json!({"provider":"copilotcli","title":"A session","status":33,"lifecycle":"ready",
                         "activeClients":[],"chats":[],"defaultChat":CHAT}),
                     _ => json!({"resource":CHAT,"title":"","status":33,"modifiedAt":"2026-12-01T00:00:00Z","turns":[]}),
@@ -61,6 +67,10 @@ async fn host(listener: TcpListener) -> Result<Vec<Value>> {
                     }
                 }
             }
+            "authenticate" => {
+                dispatched.push(json!({"authenticate":request["params"]["resource"]}));
+                out.push(json!({"id":request["id"],"result":{}}));
+            }
             _ => {}
         }
         for mut message in out {
@@ -77,7 +87,10 @@ async fn the_app_lists_opens_and_sends_through_the_core() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     // No slash before the question mark: this is how the host prints its own address.
     let address = format!("ws://{}?tkn=fixture-token", listener.local_addr()?);
-    let host = tokio::spawn(host(listener));
+    let host = tokio::spawn(host(
+        listener,
+        copilot(json!([{"id":"m1","provider":"copilotcli","name":"Model One"}])),
+    ));
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
         .arg("--serve")
@@ -157,6 +170,42 @@ async fn the_app_lists_opens_and_sends_through_the_core() -> Result<()> {
     assert_eq!(dispatched.len(), 1);
     assert_eq!(dispatched[0]["message"]["text"], "ping");
     assert_eq!(dispatched[0]["message"]["model"]["id"], "m1");
+    Ok(())
+}
+
+// Copilot waits for a sign-in, but a host at a typed address is never handed the GitHub CLI's credential:
+// the core says why at once, and the agent stays signed out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_at_a_typed_address_is_not_signed_in_from_here() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("ws://{}/?tkn=fixture-token", listener.local_addr()?);
+    let host = tokio::spawn(host(listener, copilot(json!([]))));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
+        .arg("--serve")
+        .env("AHP_ADDRESS", &address)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+
+    let notice = next();
+    assert_eq!(notice["type"], "notice");
+    assert!(
+        notice["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Copilot could not be signed in from here")
+    );
+    let first = next();
+    assert_eq!(first["type"], "host");
+    assert_eq!(first["agents"][0]["signedIn"], false);
+
+    drop(stdin);
+    let status = tokio::task::spawn_blocking(move || child.wait()).await??;
+    assert!(status.success());
+    assert_eq!(host.await??, Vec::<Value>::new());
     Ok(())
 }
 
