@@ -20,12 +20,14 @@ enum Keychain {
     }
 
     /// Keeps the value, or forgets it when given nothing.
-    static func write(_ name: String, _ value: String?) {
+    /// False when the value could not be kept.
+    @discardableResult
+    static func write(_ name: String, _ value: String?) -> Bool {
         SecItemDelete(query(name) as CFDictionary)
-        guard let value, !value.isEmpty else { return }
+        guard let value, !value.isEmpty else { return true }
         var item = query(name)
         item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }

@@ -60,22 +60,22 @@ impl Auth {
                     })
             })
             .context("Copilot did not advertise its GitHub authentication resource")?;
-        verify_recipient(target)?;
-        let output = Command::new("gh")
-            .args(["auth", "token", "--hostname", "github.com"])
-            .env_remove("GH_DEBUG")
-            .stderr(Stdio::null())
-            .output()
-            .context("GitHub CLI is required for Copilot sign-in")?;
-        ensure!(
-            output.status.success(),
-            "sign in with gh auth login --hostname github.com first"
-        );
-        let token = std::str::from_utf8(&output.stdout)
-            .ok()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .context("GitHub CLI returned no credential")?;
+        // The checks and the GitHub CLI are other programs. They run off the loop, which goes on drawing and
+        // listening, and are not waited for longer than this.
+        let recipient = Recipient {
+            pid: target.registry_pid,
+            peer: target.peer.get().copied(),
+            socket: target.socket.clone(),
+            address: target.address.clone(),
+        };
+        let token = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            tokio::task::spawn_blocking(move || credential(&recipient)),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("the GitHub CLI or the check of the host took too long"))?
+        .context("the sign-in could not be run")??;
+        let token = token.as_str();
         self.secrets.push(token.into());
         let _: Value = client
             .request(
@@ -89,15 +89,52 @@ impl Auth {
     }
 }
 
+/// What of a target the check of its recipient needs, to take along to another thread.
+struct Recipient {
+    pid: Option<u32>,
+    /// The process this client is in fact connected to, over a local socket.
+    peer: Option<u32>,
+    socket: Option<String>,
+    address: String,
+}
+
+/// The GitHub CLI's credential, once the host is known to be the one it may go to.
+fn credential(recipient: &Recipient) -> Result<String> {
+    verify_recipient(recipient)?;
+    let output = Command::new("gh")
+        .args(["auth", "token", "--hostname", "github.com"])
+        .env_remove("GH_DEBUG")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .context("GitHub CLI is required for Copilot sign-in")?;
+    ensure!(
+        output.status.success(),
+        "sign in with gh auth login --hostname github.com first"
+    );
+    std::str::from_utf8(&output.stdout)
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .context("GitHub CLI returned no credential")
+}
+
 // Registry files and initialize responses are claims made by the endpoint.
 // Before forwarding an ambient credential, independently bind the socket to
 // the local VS Code executable. Explicit addresses can use host-side sign-in.
 #[cfg(target_os = "macos")]
-fn verify_recipient(target: &Target) -> Result<()> {
+fn verify_recipient(target: &Recipient) -> Result<()> {
     use std::path::Path;
-    let Some(pid) = target.registry_pid else {
+    let Some(pid) = target.pid else {
         bail!("use local host discovery for GitHub sign-in, or sign in on the host")
     };
+    // The registry names a process; the socket was answered by one. They must be the same, or what is
+    // checked below is not what the credential would go to.
+    ensure!(
+        target.socket.is_none() || target.peer == Some(pid),
+        "the registered host is not the process that answered on its socket"
+    );
     let pid = pid.to_string();
     let exe = Command::new("/bin/ps")
         .args(["-p", &pid, "-o", "comm="])
@@ -163,7 +200,7 @@ fn verify_recipient(target: &Target) -> Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn verify_recipient(_target: &Target) -> Result<()> {
+fn verify_recipient(_target: &Recipient) -> Result<()> {
     bail!(
         "sign in to Copilot on this host first; local credential delegation currently verifies macOS hosts"
     )

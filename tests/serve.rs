@@ -92,7 +92,7 @@ async fn the_app_lists_opens_and_sends_through_the_core() -> Result<()> {
         copilot(json!([{"id":"m1","provider":"copilotcli","name":"Model One"}])),
     ));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-core"))
         .arg("--serve")
         .env("AHP_ADDRESS", &address)
         .stdin(Stdio::piped())
@@ -180,7 +180,7 @@ async fn a_host_at_a_typed_address_is_not_signed_in_from_here() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = format!("ws://{}/?tkn=fixture-token", listener.local_addr()?);
     let host = tokio::spawn(host(listener, copilot(json!([]))));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ahp-core"))
         .arg("--serve")
         .env("AHP_ADDRESS", &address)
         .stdin(Stdio::piped())
@@ -211,7 +211,7 @@ async fn a_host_at_a_typed_address_is_not_signed_in_from_here() -> Result<()> {
 
 #[test]
 fn a_host_that_cannot_be_reached_is_said_in_one_last_line() -> Result<()> {
-    let output = Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ahp-core"))
         .arg("--serve")
         .env("AHP_ADDRESS", "ws://127.0.0.1:1/?tkn=fixture-token")
         .stdin(Stdio::null())

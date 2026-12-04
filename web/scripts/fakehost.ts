@@ -29,6 +29,8 @@ type Session = {
   listed: boolean;
   /** Called with the person's yes or no when a tool call is waiting. */
   answer?: (yes: boolean) => void;
+  /** "Allow in this session" was picked: later tool calls here are not asked about. */
+  allowed?: boolean;
   stop?: boolean;
 };
 
@@ -169,7 +171,7 @@ class Player {
       { id: "session", label: "Allow in this session", kind: "approve" },
       { id: "no", label: "Deny", kind: "deny" },
     ];
-    if (o.ask) {
+    if (o.ask && !this.s.allowed) {
       const edits = o.edits ? { items: o.edits } : undefined;
       part.toolCall = { status: "pending-confirmation", ...ready, confirmationTitle: o.ask, options, edits };
       this.emit({ type: "chat/toolCallReady", toolCallId, invocationMessage: o.doing, toolInput, confirmationTitle: o.ask, options, edits });
@@ -253,8 +255,9 @@ function play(s: Session, turn: Json, script: (p: Player) => Promise<void>) {
     s.chat.activeTurn = undefined;
     s.chat.turns.push({ id: turn.id, startedAt: turn.startedAt, duration, message: turn.message, responseParts: turn.responseParts, state });
     if (action.type) act(s.chat.resource, { turnId: turn.id, duration, ...action });
-    setStatus(s, state === "error" ? ERROR : IDLE);
+    // A turn that ended is news: unread until someone looks, and said so with the new state.
     s.status &= ~READ;
+    setStatus(s, state === "error" ? ERROR : IDLE);
   };
   script(new Player(s, turn)).then(
     () => end("complete", { type: "chat/turnComplete" }),
@@ -398,6 +401,7 @@ function dispatch(ws: Socket, params: Json) {
     case "chat/toolCallResultConfirmed":
       if (!s.answer) return refuse("Nothing is waiting for an answer");
       act(params.channel, action, origin);
+      if (action.approved && action.selectedOptionId === "session") s.allowed = true;
       return s.answer(Boolean(action.approved));
     case "chat/turnCancelled":
       if (!s.chat.activeTurn) return refuse("No turn is running");

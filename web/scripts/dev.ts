@@ -7,14 +7,14 @@
    AHP_ADDRESS='ws://127.0.0.1:31546/?tkn=…' bun run dev
    AHP_ADDRESS='wss://…devtunnels.ms/?tkn=…' AHP_TUNNEL_TOKEN=… bun run dev
 
-   The core is ../target/release/ahp-tui or ../target/debug/ahp-tui (`cargo build`), or AHP_CORE. */
+   The core is ../target/release/ahp-core or ../target/debug/ahp-core (`cargo build`), or AHP_CORE. */
 
 import type { ServerWebSocket, Subprocess } from "bun";
 import { existsSync } from "node:fs";
 import page from "../index.html";
 
 const root = new URL("../../", import.meta.url).pathname;
-const core = process.env.AHP_CORE ?? [`${root}target/release/ahp-tui`, `${root}target/debug/ahp-tui`].find((p) => existsSync(p));
+const core = process.env.AHP_CORE ?? [`${root}target/release/ahp-core`, `${root}target/debug/ahp-core`].find((p) => existsSync(p));
 if (!core) {
   console.error("The core is not built. Run `cargo build` in the folder above, or set AHP_CORE to its path.");
   process.exit(1);

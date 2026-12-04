@@ -1,5 +1,8 @@
 # ahp-tui: a terminal client for the VS Code agent host (proof of concept)
 
+> A record of the first stage. The terminal interface this describes was removed in December 2026; the
+> program lives on as `ahp-core`, the core of the Mac app (`README.md`).
+
 `ahp-tui` is a working name. This spec is for an agent that builds the proof of concept from scratch. It
 says what to build, what is already known to be true (with the source file that shows it), and what is
 not yet known and must be tried first.

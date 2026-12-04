@@ -20,6 +20,8 @@ pub struct Target {
     pub advertised_version: Option<String>,
     /// A dev tunnel access token, sent as a header so the tunnel lets the connection through.
     pub(crate) tunnel_token: Option<String>,
+    /// The process at the other end of a local socket, once connected, where the system can say.
+    pub(crate) peer: std::sync::OnceLock<u32>,
 }
 
 impl Target {
@@ -41,7 +43,18 @@ impl Target {
             registry_pid: None,
             advertised_version: None,
             tunnel_token: None,
+            peer: Default::default(),
         })
+    }
+
+    /// Whether the host's token and everything said would cross a network unencrypted: `ws://` to a machine
+    /// other than this one.
+    pub fn in_the_clear(&self) -> bool {
+        self.socket.is_none()
+            && Url::parse(&self.address).is_ok_and(|url| {
+                url.scheme() == "ws"
+                    && !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+            })
     }
 
     pub fn from_entry(entry: Entry) -> Result<Self> {
@@ -73,6 +86,7 @@ impl Target {
             registry_pid: Some(entry.pid),
             advertised_version: Some(entry.protocol_version),
             tunnel_token: None,
+            peer: Default::default(),
         })
     }
 
@@ -130,23 +144,6 @@ impl Target {
         (name, via.into(), "Remote host".into())
     }
 
-    pub fn label(&self) -> String {
-        if let Some(pid) = self.registry_pid {
-            let kind = if self.socket.is_some() {
-                "editor"
-            } else {
-                "standalone"
-            };
-            return format!("local {kind} · PID {pid}");
-        }
-        let url = Url::parse(&self.address).expect("validated address");
-        format!(
-            "{}:{} (WebSocket)",
-            url.host_str().unwrap_or("host"),
-            url.port_or_known_default().unwrap_or(80)
-        )
-    }
-
     pub fn query_secrets(&self) -> Vec<String> {
         let Ok(url) = Url::parse(&self.address) else {
             return vec![];
@@ -164,6 +161,14 @@ impl Target {
         if let Some(path) = &self.socket {
             #[cfg(unix)]
             let stream = tokio::net::UnixStream::connect(path).await?;
+            // Who really answered on this socket: a credential is only handed to that very process.
+            #[cfg(target_os = "macos")]
+            if let Ok(pid) =
+                nix::sys::socket::getsockopt(&stream, nix::sys::socket::sockopt::LocalPeerPid)
+                && let Ok(pid) = u32::try_from(pid)
+            {
+                let _ = self.peer.set(pid);
+            }
             #[cfg(windows)]
             let stream = tokio::net::windows::named_pipe::ClientOptions::new().open(path)?;
             let (ws, _) = client_async(self.address.as_str(), stream)
@@ -197,7 +202,13 @@ impl Target {
 }
 
 async fn open(transport: impl Transport) -> Result<Client> {
-    Client::connect(transport, ClientConfig::default())
+    // Events queue while the loop waits on the host for something else, and what does not fit is lost
+    // for good: room for a long streamed answer, where the default holds 256.
+    let config = ClientConfig {
+        subscription_buffer: 16_384,
+        ..ClientConfig::default()
+    };
+    Client::connect(transport, config)
         .await
         .map_err(|_| anyhow!("could not establish the AHP connection"))
 }
@@ -273,6 +284,21 @@ mod tests {
         accept_hdr_async,
         tungstenite::handshake::server::{Request, Response},
     };
+
+    #[test]
+    fn only_ws_to_another_machine_is_in_the_clear() -> Result<()> {
+        for (address, clear) in [
+            ("ws://127.0.0.1:1/?tkn=x", false),
+            ("ws://localhost:1/?tkn=x", false),
+            ("ws://[::1]:1/?tkn=x", false),
+            ("wss://example.devtunnels.ms/?tkn=x", false),
+            ("ws://192.168.1.20:1/?tkn=x", true),
+            ("ws://build-box:1/?tkn=x", true),
+        ] {
+            assert_eq!(Target::address(address)?.in_the_clear(), clear, "{address}");
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn socket_upgrade_carries_the_encoded_token() -> Result<()> {

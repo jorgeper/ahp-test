@@ -17,14 +17,14 @@ if [ "${UNIVERSAL:-}" = 1 ]; then
   rustup target add aarch64-apple-darwin x86_64-apple-darwin
   cargo build --release --locked --target aarch64-apple-darwin
   cargo build --release --locked --target x86_64-apple-darwin
-  lipo -create target/aarch64-apple-darwin/release/ahp-tui target/x86_64-apple-darwin/release/ahp-tui -output "$app/Contents/MacOS/ahp-core"
+  lipo -create target/aarch64-apple-darwin/release/ahp-core target/x86_64-apple-darwin/release/ahp-core -output "$app/Contents/MacOS/ahp-core"
   swiftc -O -target arm64-apple-macos13.0 mac/Sources/*.swift -o build/Agents-arm64
   swiftc -O -target x86_64-apple-macos13.0 mac/Sources/*.swift -o build/Agents-x86_64
   lipo -create build/Agents-arm64 build/Agents-x86_64 -output "$app/Contents/MacOS/Agents"
   rm build/Agents-arm64 build/Agents-x86_64
 else
   cargo build --release --locked
-  cp target/release/ahp-tui "$app/Contents/MacOS/ahp-core"
+  cp target/release/ahp-core "$app/Contents/MacOS/ahp-core"
   swiftc -O mac/Sources/*.swift -o "$app/Contents/MacOS/Agents"
 fi
 

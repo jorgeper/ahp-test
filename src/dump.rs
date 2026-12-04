@@ -33,7 +33,7 @@ pub async fn read(client: &Client, target: &Target) -> Result<Value> {
         .collect();
     let init = client
         .initialize(
-            format!("ahp-tui-{}", uuid::Uuid::new_v4()),
+            format!("ahp-core-{}", uuid::Uuid::new_v4()),
             versions,
             vec![],
         )
@@ -96,6 +96,9 @@ fn redact(value: &mut Value, secrets: &[String]) {
             for (mut key, mut value) in std::mem::take(obj) {
                 let field = key.to_ascii_lowercase().replace(['-', '_'], "");
                 if field.ends_with("token")
+                    || field.ends_with("secret")
+                    || field.ends_with("password")
+                    || field.ends_with("cookie")
                     || matches!(field.as_str(), "tokens" | "accesstokens" | "refreshtokens")
                     || matches!(
                         field.as_str(),
@@ -105,6 +108,8 @@ fn redact(value: &mut Value, secrets: &[String]) {
                             | "apikey"
                             | "credential"
                             | "credentials"
+                            | "privatekey"
+                            | "passphrase"
                     )
                 {
                     value = json!("[redacted]");
@@ -155,5 +160,10 @@ mod tests {
         redact(&mut output, &["fiction".into()]);
         assert!(!output.to_string().contains("fiction"));
         assert_eq!(output["_meta"][0]["maxInputTokens"], 42);
+        let mut output = json!({"clientSecret":"fiction","Set-Cookie":"fiction","private_key":"fiction",
+            "dbPassword":"fiction","secretsCount":3});
+        redact(&mut output, &[]);
+        assert!(!output.to_string().contains("fiction"));
+        assert_eq!(output["secretsCount"], 3);
     }
 }

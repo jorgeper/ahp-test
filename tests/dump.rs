@@ -11,7 +11,7 @@ async fn dump_preserves_the_root_and_collects_every_page() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = format!("ws://{}/", listener.local_addr()?);
     let child = tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_ahp-tui"))
+        Command::new(env!("CARGO_BIN_EXE_ahp-core"))
             .args(["--dump", "--address", &address])
             .output()
     });

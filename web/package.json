@@ -9,7 +9,8 @@
     "dev": "bun scripts/dev.ts",
     "fakehost": "bun scripts/fakehost.ts",
     "build": "bun scripts/build.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "tofu": "github:jorgeper/tofu#v0.8.0"

@@ -80,7 +80,13 @@ struct Sent {
     id: String,
     text: String,
     model: Option<String>,
+    /// When it was sent, as the page shows it.
+    started: i64,
+    at: std::time::Instant,
 }
+
+/// How long a sent turn is waited for before another may be sent in its place.
+const ECHO_WAIT: Duration = Duration::from_secs(30);
 
 /// What was last written, so that only what changed is written again.
 #[derive(Default)]
@@ -96,6 +102,10 @@ struct Serve<'a, 'b> {
     sessions: Vec<SessionSummary>,
     open: Option<Conversation>,
     sending: Option<Sent>,
+    /// Sessions this run made on the host, so that a first message sent again does not make them twice.
+    made: std::collections::HashSet<String>,
+    /// The open session was marked unread by the person: it stays so until they leave or read it.
+    unread: bool,
     written: Written,
 }
 
@@ -140,7 +150,8 @@ impl Serve<'_, '_> {
                 Some(row) => {
                     row.title = auth.shown(&open.session.title);
                     row.status = view::status(open.chat.status);
-                    row.unread = false;
+                    // Looking at a session reads it, unless the person just said it is not read.
+                    row.unread = self.unread;
                     row.archived = bits.contains(SessionStatus::IsArchived);
                 }
                 None => rows.insert(
@@ -157,7 +168,7 @@ impl Serve<'_, '_> {
                             .map(|d| auth.shown(&view::path_of(d)))
                             .unwrap_or_default(),
                         status: view::status(open.chat.status),
-                        unread: false,
+                        unread: self.unread,
                         archived: bits.contains(SessionStatus::IsArchived),
                         updated: jiff::Timestamp::now().as_millisecond(),
                         activity: None,
@@ -213,6 +224,7 @@ impl Serve<'_, '_> {
                 &sent.id,
                 &sent.text,
                 sent.model.as_deref(),
+                sent.started,
                 auth,
             ));
         }
@@ -223,9 +235,7 @@ impl Serve<'_, '_> {
         let before = self.written.chat.as_ref();
         let same_chat = before.is_some_and(|(was, _)| was == &id);
         let old: &[Value] = before.map(|(_, t)| t.as_slice()).unwrap_or_default();
-        let kept = old.iter().zip(&turns).take_while(|(a, b)| a == b).count();
-        // While an answer streams, only its own turn differs: send that and not the whole conversation.
-        if same_chat && turns.len() >= old.len() && kept + 1 >= old.len() {
+        if let Some(kept) = changed_tail(old, &turns).filter(|_| same_chat) {
             for turn in &turns[kept..] {
                 write(&json!({"type":"turn","session":id,"turn":turn}))?;
             }
@@ -256,6 +266,7 @@ impl Serve<'_, '_> {
         }
         let next = self.host.select(uri).await?;
         self.leave().await?;
+        self.unread = false;
         let unread = !SessionStatus::from_bits(next.session.status).contains(SessionStatus::IsRead);
         self.open = Some(next);
         if unread {
@@ -275,6 +286,14 @@ impl Serve<'_, '_> {
 
     async fn send(&mut self, session: &str, text: String, model: Option<String>) -> Result<()> {
         ensure!(!text.trim().is_empty(), "there is nothing to send");
+        // A turn the host never took must not block the session for good.
+        if self
+            .sending
+            .as_ref()
+            .is_some_and(|s| s.at.elapsed() > ECHO_WAIT)
+        {
+            self.sending = None;
+        }
         ensure!(self.sending.is_none(), "a turn is already running");
         let open = self
             .open
@@ -292,6 +311,8 @@ impl Serve<'_, '_> {
             id,
             text,
             model,
+            started: jiff::Timestamp::now().as_millisecond(),
+            at: std::time::Instant::now(),
         });
         Ok(())
     }
@@ -310,11 +331,18 @@ impl Serve<'_, '_> {
                 model,
             } => {
                 ensure!(!text.trim().is_empty(), "there is nothing to send");
-                let uri = self
-                    .host
-                    .create_with(Some(session), agent.as_deref(), cwd.as_deref())
-                    .await?;
-                self.log.event("session-created", None)?;
+                // Sent again after a failure further on, the session is already there.
+                let uri = if self.made.contains(&session) {
+                    session
+                } else {
+                    let uri = self
+                        .host
+                        .create_with(Some(session), agent.as_deref(), cwd.as_deref())
+                        .await?;
+                    self.made.insert(uri.clone());
+                    self.log.event("session-created", None)?;
+                    uri
+                };
                 self.select(&uri).await?;
                 self.send(&uri, text, model).await?;
             }
@@ -380,16 +408,14 @@ impl Serve<'_, '_> {
                         // A host that offers its own answers is told which one was picked: the one asked
                         // for, or else its first yes or its first no.
                         let offered = c.options.as_deref().unwrap_or_default();
-                        let want = if yes {
-                            ahp_types::state::ConfirmationOptionKind::Approve
-                        } else {
-                            ahp_types::state::ConfirmationOptionKind::Deny
-                        };
+                        use ahp_types::state::ConfirmationOptionKind as Kind;
+                        let want = if yes { Kind::Approve } else { Kind::Deny };
                         let picked = match &option {
+                            // An answer of a kind this client does not know is a no, as the page draws it.
                             Some(id) => Some(
                                 offered
                                     .iter()
-                                    .find(|o| &o.id == id && o.kind == want)
+                                    .find(|o| &o.id == id && (o.kind == Kind::Approve) == yes)
                                     .context("the host no longer offers that answer")?,
                             ),
                             None => offered.iter().find(|o| o.kind == want),
@@ -425,6 +451,9 @@ impl Serve<'_, '_> {
                     .await?;
             }
             Intent::Read { session, on } => {
+                if self.open.as_ref().is_some_and(|o| o.uri == session) {
+                    self.unread = !on;
+                }
                 self.host
                     .dispatch(
                         &session,
@@ -433,14 +462,16 @@ impl Serve<'_, '_> {
                     .await?;
             }
             Intent::Remove { session } => {
-                if self.open.as_ref().is_some_and(|o| o.uri == session) {
-                    self.leave().await?;
-                }
+                // The host first: a session it would not let go of stays open here.
                 self.host
                     .client
                     .request::<_, Value>("disposeSession", json!({"channel":session}))
                     .await
                     .map_err(|e| self.host.auth.error("disposeSession", e))?;
+                if self.open.as_ref().is_some_and(|o| o.uri == session) {
+                    self.leave().await?;
+                }
+                self.made.remove(&session);
                 // The host says so too, but a session that never reached its catalog has no such news.
                 self.sessions.retain(|s| s.resource != session);
             }
@@ -514,8 +545,11 @@ impl Serve<'_, '_> {
                     }
                 }
             }
-            SubscriptionEvent::AuthRequired(_) => {
-                self.notice("The host is asking for a sign-in. Sign in to the agent on the host's own machine.", None)?;
+            SubscriptionEvent::AuthRequired(asked) => {
+                // The credential it was given no longer serves: hand it a new one where that is allowed.
+                if let Err(e) = self.host.sign_in_again(&asked.resource.resource).await {
+                    self.notice(&format!("The host is asking for a sign-in, and it could not be done from here: {e}. Sign in to the agent on the host's own machine."), None)?;
+                }
             }
             _ => {}
         }
@@ -523,6 +557,9 @@ impl Serve<'_, '_> {
     }
 
     async fn run(&mut self, mut lines: mpsc::Receiver<String>) -> Result<()> {
+        if self.host.target.in_the_clear() {
+            self.notice("This connection is not encrypted: the host's token and everything said can be read on the network between here and there. Use a wss:// address, or forward the port to this computer", None)?;
+        }
         // Before anything is drawn, so the app does not show Copilot as signed out for a moment first.
         if let Err(e) = self.host.sign_in_ahead().await {
             self.notice(
@@ -532,7 +569,11 @@ impl Serve<'_, '_> {
         }
         let items = dump::list_sessions(self.host.client).await?;
         for item in items.into_iter().rev() {
-            self.insert(serde_json::from_value(item).context("invalid session summary")?);
+            // One session this client cannot read is left out; the rest are still shown.
+            match serde_json::from_value(item) {
+                Ok(summary) => self.insert(summary),
+                Err(_) => self.log.event("session-unreadable", None)?,
+            }
         }
         self.emit()?;
         loop {
@@ -582,6 +623,15 @@ impl Serve<'_, '_> {
     }
 }
 
+/// While an answer streams, only its own turn differs, and only that is sent, not the whole conversation.
+/// This is where the turns to send start, when sending those is enough: the last turn changed, or turns
+/// were added after it. With a turn gone or another in its place, the page must be told all of it.
+fn changed_tail(old: &[Value], new: &[Value]) -> Option<usize> {
+    let kept = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let same_turn = kept == old.len() || new.get(kept).map(|t| &t["id"]) == Some(&old[kept]["id"]);
+    (new.len() >= old.len() && kept + 1 >= old.len() && same_turn).then_some(kept)
+}
+
 fn bail_soft(text: &str) -> Result<()> {
     Err(anyhow::anyhow!("{text}"))
 }
@@ -603,7 +653,48 @@ pub async fn run(host: &mut Host<'_>, log: &mut Log) -> Result<()> {
         sessions: Vec::new(),
         open: None,
         sending: None,
+        made: Default::default(),
+        unread: false,
         written: Written::default(),
     };
     serve.run(lines).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_changed_or_added_last_turn_is_sent_alone() {
+        let turn = |id: &str, text: &str| json!({"id":id,"text":text});
+        let (a, b, b2, c) = (
+            turn("a", ""),
+            turn("b", "x"),
+            turn("b", "xy"),
+            turn("c", ""),
+        );
+        // Nothing before: everything is new.
+        assert_eq!(changed_tail(&[], std::slice::from_ref(&a)), Some(0));
+        // The last turn grew, and a turn was added after it.
+        assert_eq!(
+            changed_tail(&[a.clone(), b.clone()], &[a.clone(), b2.clone()]),
+            Some(1)
+        );
+        assert_eq!(
+            changed_tail(&[a.clone(), b.clone()], &[a.clone(), b2, c.clone()]),
+            Some(1)
+        );
+        assert_eq!(
+            changed_tail(&[a.clone(), b.clone()], &[a.clone(), b.clone(), c.clone()]),
+            Some(2)
+        );
+        // The last turn was cut away and another sent in its place: the page would keep both.
+        assert_eq!(changed_tail(&[a.clone(), b.clone()], &[a.clone(), c]), None);
+        // A turn is gone, or an earlier one changed.
+        assert_eq!(
+            changed_tail(&[a.clone(), b.clone()], std::slice::from_ref(&a)),
+            None
+        );
+        assert_eq!(changed_tail(&[a, b.clone()], &[b.clone(), b]), None);
+    }
 }

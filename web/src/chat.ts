@@ -8,8 +8,10 @@ import type { Agent, Diff, Part, Session, ToolPart, Turn } from "./types.ts";
 /** What the conversation can ask for. */
 export type ChatActs = {
   /** `option` is one of the host's own answers, when it offered some. */
-  confirm: (yes: boolean, option?: string) => void;
-  always: (part: ToolPart) => void;
+  /** Answers the tool call the card is for. */
+  confirm: (part: ToolPart, yes: boolean, option?: string) => void;
+  /** Only where "do not ask again" can be kept: a host that offers no such answer is not given the button. */
+  always?: (part: ToolPart) => void;
   retry: (turn: Turn) => void;
 };
 
@@ -62,6 +64,7 @@ function mark(part: ToolPart): HTMLElement {
 /** A fold: a row that opens. It stays as the person left it; otherwise `open` decides. */
 export function fold(id: string, folds: Folds, open: boolean, cls: string, summary: Node[], body: Node[]): HTMLElement {
   const d = make("details", cls);
+  d.dataset.key = id;
   d.open = folds.get(id) ?? open;
   const s = make("summary");
   s.append(...summary);
@@ -92,6 +95,7 @@ function toolRow(part: ToolPart, folds: Folds): HTMLElement {
   for (const diff of diffs) if (diff.lines.length || diffs.length > 1) body.push(drawDiff(diff, diffs.length > 1 || !diff.lines.length));
   if (!body.length) {
     const row = make("div", "p-act");
+    row.dataset.key = part.id;
     const s = make("summary");
     s.append(mark(part), what, end);
     row.append(s);
@@ -107,7 +111,9 @@ function toolRow(part: ToolPart, folds: Folds): HTMLElement {
 
 function askCard(part: ToolPart, acts: ChatActs): HTMLElement {
   const card = make("div", "p-ask");
+  card.dataset.key = part.id;
   card.setAttribute("role", "group");
+  card.setAttribute("aria-label", "The agent asks for your answer");
   const title = make("div", "p-ask-title");
   title.append(ico("shield"), make("span", "", part.question ?? "Allow this?"));
   card.append(title);
@@ -121,7 +127,7 @@ function askCard(part: ToolPart, acts: ChatActs): HTMLElement {
     const yes = part.options.filter((o) => o.kind === "approve");
     const no = part.options.filter((o) => o.kind !== "approve");
     const one = (o: (typeof yes)[number], cls: string, key?: string) => {
-      const b = button(cls, { text: o.label, on: () => acts.confirm(o.kind === "approve", o.id) });
+      const b = button(cls, { text: o.label, on: () => acts.confirm(part, o.kind === "approve", o.id) });
       if (key) b.append(make("kbd", "", key));
       return b;
     };
@@ -130,21 +136,24 @@ function askCard(part: ToolPart, acts: ChatActs): HTMLElement {
     return card;
   }
   if (part.result) {
-    const deny = button("t-btn", { text: "Deny", on: () => acts.confirm(false) });
+    const deny = button("t-btn", { text: "Deny", on: () => acts.confirm(part, false) });
     deny.append(make("kbd", "", "D"));
-    const allow = button("t-btn primary", { text: "Allow", on: () => acts.confirm(true) });
+    const allow = button("t-btn primary", { text: "Allow", on: () => acts.confirm(part, true) });
     allow.append(make("kbd", "", "Y"));
     row.append(make("span", "t-spacer"), deny, allow);
     card.append(row);
     return card;
   }
-  const always = button("t-btn quiet small", {
-    text: part.tool === "edit" ? "Allow every edit in this session" : `Always allow ${part.input?.split(" ").slice(0, 2).join(" ") ?? "this"}`,
-    on: () => acts.always(part),
-  });
-  const deny = button("t-btn", { text: "Deny", on: () => acts.confirm(false) });
+  const run = acts.always;
+  const always = run
+    ? button("t-btn quiet small", {
+        text: part.tool === "edit" ? "Allow every edit in this session" : `Always allow ${part.input?.split(" ").slice(0, 2).join(" ") ?? "this"}`,
+        on: () => run(part),
+      })
+    : "";
+  const deny = button("t-btn", { text: "Deny", on: () => acts.confirm(part, false) });
   deny.append(make("kbd", "", "D"));
-  const allow = button("t-btn primary", { text: part.tool === "edit" ? "Apply" : "Run", on: () => acts.confirm(true) });
+  const allow = button("t-btn primary", { text: part.tool === "edit" ? "Apply" : "Run", on: () => acts.confirm(part, true) });
   allow.append(make("kbd", "", "Y"));
   row.append(always, make("span", "t-spacer"), deny, allow);
   card.append(row);
@@ -204,7 +213,7 @@ function drawParts(turn: Turn, folds: Folds, acts: ChatActs): Node[] {
 
 export function drawTurn(turn: Turn, session: Session, agent: Agent | undefined, folds: Folds, acts: ChatActs): HTMLElement {
   const box = make("article", "p-turn");
-  box.dataset.turn = turn.id;
+  box.dataset.turn = box.dataset.key = turn.id;
   box.append(make("div", "p-said", turn.prompt));
   if (turn.files?.length) {
     const withs = make("div", "p-said-with");

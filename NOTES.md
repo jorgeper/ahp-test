@@ -1,5 +1,9 @@
 # Step 1 · Local dump
 
+> A record of the first stage. The terminal interface these notes test was removed in December 2026, and
+> the program is now `ahp-core`: where a command below runs `ahp-tui` with no `--dump` or `--prompt`, there
+> is nothing to run any more.
+
 On macOS arm64, the standalone host published Copilot, accepted a GitHub CLI credential, and subsequently returned 25 Copilot models. Both `ahp-tui --dump` and `code agent ps --all` listed zero sessions on this fresh host. The machine already had VS Code windows open. The foreground host used a separate registry and server data directory, with no window attached to that instance. A run with every VS Code window closed remains untested.
 
 | Question | Observation |

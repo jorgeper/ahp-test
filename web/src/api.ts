@@ -38,8 +38,9 @@ export interface Host {
   send(id: string, text: string, files?: string[]): void;
   /** Stops the turn that is running. */
   cancel(id: string): void;
-  /** Yes or no to the tool call that is waiting, with one of the host's own answers when it offered some. */
-  confirm(id: string, yes: boolean, option?: string): void;
+  /** Yes or no to a tool call that is waiting (`tool`, or else the first), with one of the host's own answers
+   *  when it offered some. */
+  confirm(id: string, yes: boolean, option?: string, tool?: string): void;
   rename(id: string, title: string): void;
   archive(id: string, on: boolean): void;
   /** What is handed back can be given to `restore`; nothing is handed back when there is no undoing it. */

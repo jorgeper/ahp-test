@@ -97,6 +97,10 @@ export class BridgeHost implements Host {
   #pending = new Set<string>();
   #listed = false;
   #everConnected = false;
+  /** Whether the app around the page keeps a host to go back to. */
+  #saved = false;
+  /** A core was started or lost since the list last came: the next one knows nothing of what was open. */
+  #fresh = false;
   #changes = new Set<(change: Change) => void>();
   #alerts = new Set<(alert: Alert) => void>();
   #notices = new Set<(text: string) => void>();
@@ -136,6 +140,9 @@ export class BridgeHost implements Host {
   #receive(message: FromCore) {
     switch (message.type) {
       case "setup":
+        this.#saved = message.saved;
+        // A kept host means a core is being started for it, with no session open.
+        if (message.saved) this.#fresh = true;
         // A try the person just asked for keeps its form up until the host answers or refuses.
         if (message.saved && this.setup?.busy) return;
         this.setup = message.saved ? null : { error: message.error, busy: false };
@@ -155,8 +162,11 @@ export class BridgeHost implements Host {
       case "chat": {
         const s = this.find(message.session);
         if (!s) return;
-        s.turns = message.turns.map(fromWire);
-        this.#pending.delete(s.id);
+        const turns = message.turns.map(fromWire);
+        // What was sent and the host has not shown yet stays under what it did show.
+        const last = turns.at(-1);
+        const waiting = s.turns.filter((t) => t.id.startsWith("pending-") && !(last && last.prompt === t.prompt));
+        s.turns = [...turns, ...waiting];
         this.#model(s);
         return this.#emit(s.id);
       }
@@ -166,6 +176,7 @@ export class BridgeHost implements Host {
         const turn = fromWire(message.turn);
         // What the page showed while it waited for the host gives way to what the host says.
         s.turns = s.turns.filter((t) => !t.id.startsWith("pending-"));
+        this.#pending.delete(s.id);
         const at = s.turns.findIndex((t) => t.id === turn.id);
         if (at >= 0) s.turns[at] = turn;
         else s.turns.push(turn);
@@ -174,14 +185,14 @@ export class BridgeHost implements Host {
       }
       case "notice": {
         const s = this.find(message.session);
-        const waiting = s?.turns.find((t) => t.id.startsWith("pending-"));
-        // A first message that could not be sent is said under it, where the person is looking.
+        const waiting = s?.turns.findLast((t) => t.id.startsWith("pending-") && t.state === "running");
+        // A message that could not be sent is said under it, where the person is looking. A new session
+        // stays in the list, so that it can be sent again.
         if (s && waiting) {
           waiting.state = "error";
           waiting.started = undefined;
           waiting.parts.push({ kind: "error", text: sentence(message.text) });
           s.status = "error";
-          this.#pending.delete(s.id);
           return this.#emit(s.id);
         }
         for (const fn of this.#notices) fn(sentence(message.text));
@@ -192,8 +203,11 @@ export class BridgeHost implements Host {
         this.problem = sentence(message.text);
         this.#asked = null;
         this.#listed = false;
-        // A host that was never reached is most likely the wrong one: ask again.
-        if (!this.#everConnected) this.setup = { error: this.problem, busy: false };
+        this.#fresh = true;
+        this.#stranded();
+        // An address the person just gave, or no host kept at all: ask again. A kept host that cannot be
+        // reached now is tried again without asking for what was already given.
+        if (this.setup?.busy || (!this.#saved && !this.#everConnected)) this.setup = { error: this.problem, busy: false };
         return this.#emit(null);
       case "open":
         for (const fn of this.#opens) fn(message.session);
@@ -214,7 +228,8 @@ export class BridgeHost implements Host {
     const openBefore = JSON.stringify(this.#row(old.get(this.#open ?? "")));
     const next: Session[] = rows.map((row) => {
       const was = old.get(row.id);
-      const s: Session = { ...row, turns: was?.turns ?? [], model: was?.model ?? this.#picked.get(row.id) ?? "" };
+      // Until the host names a new session, it keeps the name the page gave it from its first words.
+      const s: Session = { ...row, title: row.title || was?.title || "", turns: was?.turns ?? [], model: was?.model ?? this.#picked.get(row.id) ?? "" };
       if (was && !was.draft && this.#listed && row.id !== this.#open && was.status !== row.status) {
         if (row.status === "needs-you") this.#alert(s, "needs-you");
         else if (row.status === "error") this.#alert(s, "error");
@@ -227,12 +242,32 @@ export class BridgeHost implements Host {
     for (const s of [...this.view.sessions].reverse()) {
       if (!listed.has(s.id) && (s.draft || this.#pending.has(s.id))) next.unshift(s);
     }
+    for (const row of rows) this.#pending.delete(row.id);
     this.view.sessions = next;
     this.#listed = true;
+    // A new core has no session open: ask again for the one the person is looking at.
+    if (this.#fresh) {
+      this.#fresh = false;
+      this.#asked = null;
+      this.select(this.#open);
+    }
     this.#wire.post({ type: "badge", count: next.filter((s) => s.status === "needs-you" && !s.archived).length });
     const openAfter = JSON.stringify(this.#row(this.find(this.#open)));
     // Only the list is drawn again unless the open session's own row changed.
     this.#emit(openBefore === openAfter ? "" : this.#open);
+  }
+
+  /** With the connection gone, nothing that was on its way will be answered: say so where it was sent. */
+  #stranded() {
+    for (const s of this.view.sessions) {
+      for (const turn of s.turns) {
+        if (!turn.id.startsWith("pending-") || turn.state !== "running") continue;
+        turn.state = "error";
+        turn.started = undefined;
+        turn.parts.push({ kind: "error", text: "The connection was lost before the host took this." });
+        s.status = "error";
+      }
+    }
   }
 
   #row(s: Session | undefined) {
@@ -268,9 +303,10 @@ export class BridgeHost implements Host {
     const s = this.find(id);
     if (!s) return;
     const model = this.#picked.get(id);
-    if (s.draft) {
+    // A new session, or one whose first message never reached the host: the core makes it, or finishes making it.
+    if (s.draft || this.#pending.has(id)) {
       s.draft = false;
-      s.title = text.split("\n")[0]!.replace(/[.?!]+$/, "").slice(0, 48);
+      s.title ||= text.split("\n")[0]!.replace(/[.?!]+$/, "").slice(0, 48);
       this.#pending.add(id);
       this.#asked = id;
       this.#wire.post({ type: "create", session: id, agent: s.agent, cwd: s.cwd.trim() || undefined, text, model });
@@ -286,8 +322,9 @@ export class BridgeHost implements Host {
     this.#wire.post({ type: "cancel", session: id });
   }
 
-  confirm(id: string, yes: boolean, option?: string) {
-    const part = this.find(id)?.turns.at(-1)?.parts.find((p): p is ToolPart => p.kind === "tool" && p.state === "waiting");
+  confirm(id: string, yes: boolean, option?: string, tool?: string) {
+    const waiting = (this.find(id)?.turns.at(-1)?.parts ?? []).filter((p): p is ToolPart => p.kind === "tool" && p.state === "waiting");
+    const part = tool ? waiting.find((p) => p.id === tool) : waiting[0];
     if (part) this.#wire.post({ type: "confirm", session: id, tool: part.id, yes, option });
   }
 
@@ -302,7 +339,9 @@ export class BridgeHost implements Host {
   remove(id: string): undefined {
     const s = this.find(id);
     if (!s) return;
-    if (s.draft) {
+    // The host never heard of a draft, nor of a session whose first message failed.
+    if (s.draft || (this.#pending.has(id) && s.status === "error")) {
+      this.#pending.delete(id);
       this.view.sessions = this.view.sessions.filter((x) => x !== s);
       this.#emit(null);
     } else this.#wire.post({ type: "remove", session: id });

@@ -30,7 +30,7 @@ impl<'a> Host<'a> {
         let events = client.events();
         let init = client
             .initialize(
-                format!("ahp-tui-{}", Uuid::new_v4()),
+                format!("ahp-core-{}", Uuid::new_v4()),
                 SUPPORTED_PROTOCOL_VERSIONS
                     .iter()
                     .map(|s| s.to_string())
@@ -73,15 +73,16 @@ impl<'a> Host<'a> {
     }
 
     async fn sign_in(&mut self, provider: &str, challenged: bool) -> Result<bool> {
+        // Only Copilot is signed in from here; any other agent is the host's own business.
+        if !matches!(provider, "copilot" | "copilotcli") {
+            return Ok(false);
+        }
         let agent = self
             .root
             .agents
             .iter()
             .find(|a| a.provider == provider)
             .context("the requested provider is unavailable on this host")?;
-        if !matches!(provider, "copilot" | "copilotcli") {
-            return Ok(false);
-        }
         let resources = agent.protected_resources.as_deref().unwrap_or_default();
         if !challenged && (self.authenticated || !needs_sign_in(agent)) {
             return Ok(false);
@@ -106,6 +107,22 @@ impl<'a> Host<'a> {
         if let Some(provider) = waiting {
             self.sign_in(&provider, false).await?;
         }
+        Ok(())
+    }
+
+    /// The host asked for a sign-in although it was given one: the credential is fetched and handed over
+    /// again. Until that works, Copilot is not counted as signed in.
+    pub async fn sign_in_again(&mut self, resource: &str) -> Result<()> {
+        ensure!(resource == "https://api.github.com", "it is not for GitHub");
+        self.authenticated = false;
+        let provider = self
+            .root
+            .agents
+            .iter()
+            .find(|a| matches!(a.provider.as_str(), "copilot" | "copilotcli"))
+            .map(|a| a.provider.clone())
+            .context("the host has no agent this client can sign in")?;
+        self.sign_in(&provider, true).await?;
         Ok(())
     }
 
@@ -297,6 +314,17 @@ fn directory_uri(path: &str) -> Result<String> {
         );
         return Ok(url.into());
     }
+    // A folder the host names some other way than as a file (a remote or virtual one) goes back as it came.
+    if let Some((scheme, _)) = path.split_once("://")
+        && scheme.len() > 1
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Ok(url::Url::parse(path)
+            .context("that folder's address is not one a host can be given")?
+            .into());
+    }
     // The path belongs to the host, whose operating system may differ from ours.
     let bytes = path.as_bytes();
     let normalized = if bytes.len() >= 3
@@ -408,8 +436,9 @@ pub async fn prompt(host: &mut Host<'_>, prompt: &str) -> Result<()> {
         } else {
             text.rfind(char::is_whitespace).unwrap_or(0)
         };
-        if end > printed {
-            print!("{}", host.auth.safe(&text[printed..end]));
+        // A host may write a part anew, shorter or other than before: only what is whole and new is printed.
+        if end > printed && text.is_char_boundary(printed) {
+            print!("{}", host.auth.shown(&text[printed..end]));
             stdout().flush()?;
             printed = end;
         }
@@ -419,5 +448,27 @@ pub async fn prompt(host: &mut Host<'_>, prompt: &str) -> Result<()> {
             println!();
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_given_to_the_host_as_its_address() -> Result<()> {
+        assert_eq!(
+            directory_uri("/home/me/my work")?,
+            "file:///home/me/my%20work"
+        );
+        assert_eq!(directory_uri("C:\\work\\app")?, "file:///C:/work/app");
+        assert_eq!(directory_uri("file:///c%3A/work")?, "file:///c%3A/work");
+        // Not a file at all: it goes back as the host named it.
+        assert_eq!(
+            directory_uri("vscode-remote://ssh-remote+box/home/me")?,
+            "vscode-remote://ssh-remote+box/home/me"
+        );
+        assert!(directory_uri("work/app").is_err());
+        Ok(())
     }
 }

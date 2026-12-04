@@ -1,33 +1,35 @@
 # ahp-test
 
-Clients for the VS Code agent host, speaking AHP (the Agent Host Protocol) with the `ahp` crates:
+A client for the VS Code agent host, speaking AHP (the Agent Host Protocol) with the `ahp` crates:
+**Agents**, a Mac app: a window onto the host's sessions, on this Mac or on another machine reached through
+a Microsoft dev tunnel. The reason it exists is to drive agents that run on a Windows PC from a Mac.
 
-- **Agents**, a Mac app: a window onto the host's sessions, on this Mac or on another machine reached
-  through a Microsoft dev tunnel. The reason it exists is to drive agents that run on a Windows PC from a Mac.
-- **`ahp-tui`**, the terminal client it grew from (`SPEC.md`, `NOTES.md`). Still here, and the same program
-  is the app's core.
+It grew from a terminal client, `ahp-tui`. That interface was removed in December 2026; its program stayed
+as the app's core, `ahp-core`. `SPEC.md` and `NOTES.md` are the record of that first stage and still call
+it by the old name.
 
 Nothing is built for the machine the host runs on: it only needs VS Code's `code agent host`. There is no
 iPhone app.
 
 ## Where it stands
 
-> **The Mac app has not been run on a Mac yet, and nothing here has talked to a real host through a tunnel.**
-> The Swift was written on Linux, where it cannot be compiled, following the shell of the `doc` app; the
-> first `mac/build.sh` may need small fixes. Every push builds it on a Mac runner
-> (`.github/workflows/mac.yml`), which is the check that it compiles and starts.
+> **Nothing here has talked to a real host through a tunnel yet.** The app builds and runs on a Mac, and
+> the core has been driven against a real host on the same Mac (create, an answer as it is written, a file
+> edit, a shell command, rename, archive, delete). Every push builds the app on a Mac runner
+> (`.github/workflows/mac.yml`).
 
-What is tested: the page and the core, against a stand-in host (`web/scripts/fakehost.ts`, written from the
-protocol's types, not recorded from a real host), by the Rust tests (`cargo test`, including
-`tests/serve.rs`, which runs the core against a scripted host) and by walking through the page in a
-headless browser.
+What is tested: the core by the Rust tests (`cargo test`, including `tests/serve.rs`, which runs it against
+a scripted host); the page's side of the conversation with the core by `bun test` in `web/`; and the two
+together against a stand-in host (`web/scripts/fakehost.ts`, written from the protocol's types, not recorded
+from a real host) by walking through the page in a headless browser. `BUGS.md` lists what a review found
+and what is still open; `PLAN.md` lists what the protocol offers that the app does not use yet.
 
 ## How it is put together
 
 | Part | Where | What it does |
 |---|---|---|
 | The page | `web/` | Draws everything, with [tofu](https://github.com/jorgeper/tofu). Also runs in a browser, against the core or a mock (`web/README.md`). |
-| The core | `src/` (`ahp-tui --serve`) | Talks to the host over AHP. Speaks lines of JSON on its standard input and output. |
+| The core | `src/` (`ahp-core --serve`) | Talks to the host over AHP. Speaks lines of JSON on its standard input and output. |
 | The shell | `mac/Sources/` | One window with a web view; starts the core, passes messages between the two, keeps the host's address in the keychain, shows notifications and the number on the icon. |
 
 The page and the core agree on the shapes in `web/src/types.ts`, filled by `src/view.rs` and `src/serve.rs`.
@@ -113,8 +115,9 @@ thinking, tool calls with what they ran and printed, approving and denying with 
 offers, stopping a turn, starting a session with an agent, a folder and a model, renaming, archiving,
 marking read, deleting, a wrong address or token, and a lost connection.
 
-Not tried against a real host: all of the above, and in particular whether a host accepts renaming or
-archiving a session that is not the open one.
+Tried against a real host on this Mac: creating a session, an answer arriving, tool calls, renaming,
+archiving and deleting. Not tried against a real host: approving and denying (that host did not ask),
+stopping a turn, and anything through a tunnel.
 
 Not there yet: the lines of a file's changes (the host sends where to fetch them, and the app shows only
 the file and its counts), files sent with a message, signing in to Copilot from the app for a remote host,

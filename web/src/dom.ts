@@ -119,3 +119,43 @@ export function took(seconds: number): string {
 export function base(path: string): string {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 }
+
+/** Whether two nodes would look and read the same. An icon draws itself once it is on the page, so one that
+ *  is there and one that is not yet are the same when they name the same icon. */
+function same(a: Node, b: Node): boolean {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
+  if (!(a instanceof Element) || !(b instanceof Element)) return a.nodeValue === b.nodeValue;
+  if (a.nodeName === "TOFU-ICON") return a.getAttribute("name") === b.getAttribute("name") && a.getAttribute("size") === b.getAttribute("size");
+  const names = a.getAttributeNames();
+  if (names.length !== b.getAttributeNames().length || names.some((name) => a.getAttribute(name) !== b.getAttribute(name))) return false;
+  if (a.childNodes.length !== b.childNodes.length) return false;
+  for (let i = 0; i < a.childNodes.length; i++) if (!same(a.childNodes[i]!, b.childNodes[i]!)) return false;
+  return true;
+}
+
+/** Makes `old` look like `fresh`, touching only what differs. What stays the same stays the same node, so
+ *  a selection in it, how far it was scrolled and whether it was open are kept while an answer streams in.
+ *  Where the two cannot be matched up child by child, the fresh one takes the old one's place.
+ *
+ *  A node that is kept keeps what it does when pressed. So a control that changed is never mended, only
+ *  replaced, and neither is anything whose `data-key` (the session, turn or step it stands for) changed. */
+export function patch(old: Element, fresh: Element): void {
+  if (same(old, fresh)) return;
+  const elementsOnly = (e: Element) => e.childElementCount > 0 && e.childNodes.length === e.childElementCount;
+  const key = (e: Element) => (e instanceof HTMLElement ? e.dataset.key : undefined);
+  const control = /^(BUTTON|A|INPUT|TEXTAREA|SELECT|SUMMARY)$/.test(old.nodeName);
+  if (old.nodeName !== fresh.nodeName || key(old) !== key(fresh) || control || !elementsOnly(old) || !elementsOnly(fresh)) {
+    // Output that was being followed at its end is followed still; read further up, it stays there.
+    const top = old.scrollTop;
+    const atEnd = old.scrollHeight - old.scrollTop - old.clientHeight < 8;
+    old.replaceWith(fresh);
+    if (fresh.scrollHeight > fresh.clientHeight) fresh.scrollTop = atEnd ? fresh.scrollHeight : top;
+    return;
+  }
+  for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+  for (const name of fresh.getAttributeNames()) if (old.getAttribute(name) !== fresh.getAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)!);
+  const was = [...old.children];
+  const now = [...fresh.children];
+  now.forEach((child, i) => (was[i] ? patch(was[i], child) : old.append(child)));
+  for (const gone of was.slice(now.length)) gone.remove();
+}

@@ -13,6 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     /// Whether the page has loaded and asked for its first news.
     private var ready = false
+    /// What there was to tell the page before it had loaded.
+    private var early: [String] = []
+    /// The host the person gave in this run, kept here too so that a keychain that will not hold it, or
+    /// will not give it back, does not turn it into another host.
+    private var given: (address: String, tunnelToken: String?)?
     /// Whether the host answered since the core was last started by the person, which makes a lost
     /// connection worth trying again without being asked.
     private var wasUp = false
@@ -87,7 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     // MARK: The host's address
 
-    private var address: String? { Keychain.read("address") }
+    private var address: String? { given?.address ?? Keychain.read("address") }
+    private var tunnelToken: String? { given != nil ? given?.tunnelToken : Keychain.read("tunnel-token") }
 
     /// Whether the person chose the host on this Mac, which has no address to keep.
     private var local: Bool {
@@ -95,12 +101,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         set { UserDefaults.standard.set(newValue, forKey: "local") }
     }
 
-    /// Starts the core for the host that is kept, or for one found on this Mac when none is.
+    /// Starts the core for the host that is kept, or for one found on this Mac when the person chose that.
     private func connect() {
         retry?.invalidate()
         retry = nil
+        let address = address
+        // A kept address that cannot be read is asked for again. It is never taken to mean the host on this Mac.
+        guard address != nil || local else {
+            wasUp = false
+            core.stop()
+            return tell(["type": "setup", "saved": false, "error": "The host's address could not be read from the keychain. Give it again."])
+        }
         tell(["type": "setup", "saved": true])
-        core.start(address: address, tunnelToken: Keychain.read("tunnel-token"))
+        core.start(address: address, tunnelToken: address == nil ? nil : tunnelToken)
     }
 
     @objc private func woke() {
@@ -113,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     /// Hands the page messages, each a line of JSON, in order.
     private func tell(lines: [String]) {
-        guard ready, !lines.isEmpty else { return }
+        guard !lines.isEmpty else { return }
+        guard ready else { return early.append(contentsOf: lines) }
         let all = "[" + lines.joined(separator: ",") + "]"
         web?.callAsyncJavaScript(
             "for (const message of JSON.parse(all)) window.agents.receive(message)",
@@ -138,7 +152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     private func coreEnded(_ saidWhy: Bool) {
-        if !saidWhy { tell(["type": "down", "text": "The connection to the host ended."]) }
+        if !saidWhy {
+            // A core that ended without a word crashed: what it last wrote says where.
+            let why = core.lastError.map { "The app's core stopped: \($0)" } ?? "The connection to the host ended."
+            tell(["type": "down", "text": why])
+        }
         NSApp.dockTile.badgeLabel = nil
         // A connection that had worked is tried again, a little later each time.
         guard wasUp else { return }
@@ -152,25 +170,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         switch type {
         case "ready":
             ready = true
-            // With no host kept, the page asks which one.
-            if address != nil || local { connect() } else { tell(["type": "setup", "saved": false]) }
+            // With no host kept, the page asks which one. A kept host worked before, so it is tried again
+            // by itself when it cannot be reached now.
+            if address != nil || local {
+                wasUp = true
+                connect()
+            } else {
+                tell(["type": "setup", "saved": false])
+            }
+            let waiting = early
+            early = []
+            tell(lines: waiting)
         case "connect":
             if let address = body["address"] as? String, !address.isEmpty {
-                Keychain.write("address", address)
-                Keychain.write("tunnel-token", body["tunnelToken"] as? String)
+                let tunnelToken = body["tunnelToken"] as? String
+                given = (address, tunnelToken)
+                let kept = Keychain.write("address", address)
+                Keychain.write("tunnel-token", tunnelToken)
                 local = false
+                wasUp = false
+                if !kept { tell(["type": "notice", "tone": "error", "text": "The keychain would not keep the host's address. It will be asked for again next time.", "session": NSNull()]) }
             } else if body["local"] as? Bool == true {
+                given = nil
                 Keychain.write("address", nil)
                 Keychain.write("tunnel-token", nil)
                 local = true
+                wasUp = false
             }
-            wasUp = false
+            // With neither, this is "connect now" to the host already kept.
             retryAfter = 5
             connect()
         case "forget":
             retry?.invalidate()
             retry = nil
             wasUp = false
+            given = nil
             core.stop()
             Keychain.write("address", nil)
             Keychain.write("tunnel-token", nil)
@@ -194,6 +228,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         if url.scheme == WebFiles.scheme || url.scheme == "about" { return decisionHandler(.allow) }
         if action.navigationType == .linkActivated, url.scheme == "http" || url.scheme == "https" { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
+    }
+
+    /// The page's own process was ended, as the system does to save memory: load it again, and it asks for
+    /// its news as it did the first time.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        retry?.invalidate()
+        retry = nil
+        core.stop()
+        webView.load(URLRequest(url: URL(string: "\(WebFiles.scheme)://app/index.html")!))
     }
 
     // MARK: Notifications

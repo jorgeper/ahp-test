@@ -1,14 +1,11 @@
 //! Local Agent Host Protocol client.
-mod app;
 mod auth;
 mod connect;
 mod discovery;
 mod dump;
 mod log;
-mod model;
 mod serve;
 mod session;
-mod ui;
 mod view;
 
 use anyhow::Result;
@@ -77,6 +74,10 @@ async fn main() -> Result<()> {
 }
 
 async fn run(args: Args) -> Result<()> {
+    anyhow::ensure!(
+        args.serve || args.dump || args.prompt.is_some(),
+        "say what to do: --serve for an app, --dump, or --prompt"
+    );
     let mut log = log::Log::open(args.log.as_deref(), args.log_content)?;
     let target = match args.address {
         Some(address) => connect::Target::address(&address)?.through_tunnel(args.tunnel_token)?,
@@ -95,10 +96,8 @@ async fn run(args: Args) -> Result<()> {
             if let Some(prompt) = args.prompt {
                 log.event("turn-requested", Some(&host.auth.safe(&prompt)))?;
                 session::prompt(&mut host, &prompt).await
-            } else if args.serve {
-                serve::run(&mut host, &mut log).await
             } else {
-                app::run(&mut host, &mut log).await
+                serve::run(&mut host, &mut log).await
             }
         }
         .await;

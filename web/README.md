@@ -48,7 +48,10 @@ Addresses for going straight to a state: `?open=s-build`, `?new`, `?side=changes
 | `src/connect.ts` | The form that asks where the host is. |
 | `src/host.ts` | The mock host: keeps the sessions, plays answers over time, waits for a yes or no. |
 | `src/seed.ts` | The made-up sessions it starts with. |
-| `src/main.ts` | The app: list, bar, conversation, composer, side pane, keyboard. |
+| `src/main.ts` | Ties the parts together: choosing a session, drawing again when the host says something changed, the palette, the keyboard. |
+| `src/state.ts` | What the parts share: the host, what the person has chosen, and `redraw`, which mends what is drawn in place. |
+| `src/list.ts`, `head.ts`, `thread.ts`, `composer.ts`, `side.ts` | The list of sessions, the bar over the conversation, the conversation, the message field, the pane of changes and details. |
+| `tests/bridge.test.ts` | `bun test`: the bridge's side of the conversation with the core, with the core played by hand. |
 | `src/chat.ts` | Drawing a turn: words, thinking, tool calls, the question that needs an answer, diffs. |
 | `src/md.ts` | Markdown drawn as nodes, never as markup, so what an agent writes cannot become part of the page. |
 | `src/palette.ts`, `src/settings.ts` | The palette and the settings sheet. |

@@ -277,14 +277,14 @@ pub fn active(t: &ActiveTurn, auth: &Auth) -> Turn {
 }
 
 /// A turn that was sent and that the host has not echoed back yet.
-pub fn sent(id: &str, text: &str, model: Option<&str>, auth: &Auth) -> Turn {
+pub fn sent(id: &str, text: &str, model: Option<&str>, started: i64, auth: &Auth) -> Turn {
     Turn {
         id: id.into(),
         prompt: auth.shown(text),
         files: vec![],
         parts: vec![],
         state: "running",
-        started: Some(jiff::Timestamp::now().as_millisecond()),
+        started: Some(started),
         seconds: None,
         model: model.map(Into::into),
     }
@@ -421,7 +421,9 @@ fn plain(text: &str) -> String {
 }
 
 fn output(content: &Option<Vec<ToolResultContent>>, auth: &Auth) -> (Option<String>, Vec<Edit>) {
-    let mut text = String::new();
+    // A command's output often comes twice, once as what the terminal showed and once in the result's own
+    // words: a piece that another one already holds is not said again.
+    let mut pieces: Vec<&str> = Vec::new();
     let mut edits = Vec::new();
     for item in content.iter().flatten() {
         let piece = match item {
@@ -440,14 +442,14 @@ fn output(content: &Option<Vec<ToolResultContent>>, auth: &Auth) -> (Option<Stri
             }
             _ => "",
         };
-        if !piece.is_empty() {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(piece);
+        let piece = piece.trim_end();
+        if piece.is_empty() || pieces.iter().any(|had| had.contains(piece)) {
+            continue;
         }
+        pieces.retain(|had| !piece.contains(had));
+        pieces.push(piece);
     }
-    let text = auth.shown(plain(&text).trim_end());
+    let text = auth.shown(plain(&pieces.join("\n")).trim_end());
     ((!text.is_empty()).then_some(text), edits)
 }
 
@@ -633,6 +635,23 @@ mod tests {
             each(&recording.chat, i);
         }
         recording.chat
+    }
+
+    #[test]
+    fn the_output_of_a_command_is_said_once() {
+        // As the standalone host sent it for `echo finished`: what the terminal showed, then the result.
+        let content: Vec<ToolResultContent> = serde_json::from_value(json!([
+            {"type":"terminal","resource":"ahp-terminal:/1","title":"sh","result":{"exitCode":0,"preview":"finished\n"}},
+            {"type":"text","text":"finished\n<shellId: 0 completed with exit code 0>"},
+            {"type":"text","text":"and then"},
+        ]))
+        .unwrap();
+        let (text, edits) = output(&Some(content), &auth());
+        assert_eq!(
+            text.as_deref(),
+            Some("finished\n<shellId: 0 completed with exit code 0>\nand then")
+        );
+        assert!(edits.is_empty());
     }
 
     #[test]

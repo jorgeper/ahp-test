@@ -31,6 +31,8 @@ final class Core {
     /// Counts the cores started, so that what an old one still has to say is not taken for the new one's.
     private var generation = 0
     private var saidDown = false
+    /// The last thing the core wrote to its standard error, where a crash says what happened.
+    private(set) var lastError: String?
 
     private static let program = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ahp-core")
 
@@ -41,6 +43,7 @@ final class Core {
         generation += 1
         let mine = generation
         saidDown = false
+        lastError = nil
 
         let process = Process()
         process.executableURL = Core.program
@@ -56,7 +59,22 @@ final class Core {
         let fromCore = Pipe()
         process.standardInput = toCore
         process.standardOutput = fromCore
-        process.standardError = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            let line = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard let line else { return }
+            DispatchQueue.main.async {
+                // The first line of a crash names it; what follows is where in the code.
+                guard let self, self.generation == mine, self.lastError == nil else { return }
+                self.lastError = String(line.prefix(200))
+            }
+        }
 
         let reader = Lines()
         fromCore.fileHandleForReading.readabilityHandler = { [weak self] handle in
