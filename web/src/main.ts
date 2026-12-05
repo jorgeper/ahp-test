@@ -7,12 +7,14 @@
 
 import { getTheme, setTheme, toast } from "tofu";
 import { buildComposer, drawAttached, grow, input, syncComposer } from "./composer.ts";
+import { openAutomations } from "./automations.ts";
 import { $, base, button, clock, ico, make } from "./dom.ts";
 import { archive, drawHead, rename } from "./head.ts";
 import { drawList } from "./list.ts";
 import { Palette, type Command } from "./palette.ts";
 import { makeSettings } from "./settings.ts";
-import { drawSide, showSide } from "./side.ts";
+import { drawSide, refreshSheet, showSide } from "./side.ts";
+import { terminalOpen, toggleTerminal } from "./terminal.ts";
 import { app, busy, current, go, host, mock, params, phone, type SideTab, ui, waitingTool } from "./state.ts";
 import { drawLastTurn, drawThread } from "./thread.ts";
 
@@ -44,7 +46,7 @@ function select(id: string | null, show = true) {
   if (ui.openId !== id) {
     if (ui.openId && input.value.trim()) unsent.set(ui.openId, input.value);
     else if (ui.openId) unsent.delete(ui.openId);
-    input.value = (id && unsent.get(id)) || "";
+    input.value = (id && (unsent.get(id) || host.find(id)?.hostDraft)) || "";
   }
   ui.openId = id;
   host.select(id);
@@ -65,6 +67,27 @@ function select(id: string | null, show = true) {
 function newSession() {
   select(host.draft().id);
 }
+
+go.write = (text) => {
+  input.value = text;
+  grow();
+  input.focus();
+};
+
+// What is being written is told to the host once the typing rests, so another app on the same chat has it;
+// what was written there shows here when this field is empty.
+let resting: ReturnType<typeof setTimeout> | undefined;
+input.addEventListener("input", () => {
+  clearTimeout(resting);
+  const id = ui.openId;
+  resting = setTimeout(() => id && id === ui.openId && host.draftText(id, input.value), 900);
+});
+host.onDraft((id, text) => {
+  if (id === ui.openId && text && !input.value.trim() && document.activeElement !== input) {
+    input.value = text;
+    grow();
+  }
+});
 
 go.select = select;
 go.newSession = newSession;
@@ -96,6 +119,7 @@ host.onChange(({ id, list }) => {
     drawThread();
     syncComposer();
     drawSide();
+    refreshSheet();
   }
 });
 
@@ -104,7 +128,7 @@ host.onAlert(({ session, why }) => {
   toast(`“${session.title}” ${words}`, { tone: why === "error" ? "bad" : undefined, action: { label: "Open", run: () => select(session.id) } });
 });
 
-host.onNotice((text) => toast(text, { tone: "bad" }));
+host.onNotice((text, tone) => toast(text, tone === "info" ? {} : { tone: "bad" }));
 /** A session the app asked for before the host had listed it: opened when it shows up. */
 let wanted: string | null = null;
 host.onOpen((id) => {
@@ -123,6 +147,14 @@ const settings = makeSettings(host);
 $("me").addEventListener("click", () => settings.open());
 $("new").addEventListener("click", newSession);
 
+// Automations are offered where the host has them.
+$("automations").addEventListener("click", openAutomations);
+host.onAutomations(() => {
+  $("automations").hidden = !host.automations.supported;
+  // Sessions an automation started say so by its name.
+  drawHead();
+});
+
 const palette = new Palette();
 $("find").addEventListener("click", openPalette);
 
@@ -137,6 +169,8 @@ function openPalette() {
       { name: s.archived ? "Take this session out of the archive" : "Archive this session", icon: "archive", group: "Actions", run: () => archive(s) },
     );
   }
+  if (host.terminals) commands.push({ name: terminalOpen() ? "Close the terminal" : "Open a terminal on the host", icon: "terminal", group: "Actions", run: toggleTerminal });
+  if (host.automations.supported) commands.push({ name: "Automations", icon: "clock", group: "Actions", run: openAutomations });
   commands.push(
     { name: "Settings", icon: "settings", group: "Actions", run: () => settings.open() },
     { name: getTheme() === "dark" ? "Use the light theme" : "Use the dark theme", icon: getTheme() === "dark" ? "sun" : "moon", group: "Actions", run: () => setTheme(getTheme() === "dark" ? "light" : "dark") },
@@ -204,7 +238,7 @@ if (host.real) {
   select(null, false);
 } else if (params.has("new")) newSession();
 else select(host.find(params.get("open")) ? params.get("open") : "s-redirect", params.has("show"));
-if (params.get("side") === "changes" || params.get("side") === "details") showSide(params.get("side") as SideTab);
+if (params.get("side") === "changes" || params.get("side") === "details" || params.get("side") === "tools") showSide(params.get("side") as SideTab);
 if (params.has("palette")) openPalette();
 if (params.has("settings")) settings.open(params.get("settings") || undefined);
 if (mock && !params.has("still")) mock.start();

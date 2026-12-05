@@ -4,7 +4,7 @@
 
 import type { Alert, Change, Host } from "./api.ts";
 import { diff } from "./seed.ts";
-import type { Part, Session, ToolPart, Turn, View } from "./types.ts";
+import type { Answer, Automations, DiffLine, FolderList, HostSetting, Part, Session, Suggestion, ToolPart, Turn, View } from "./types.ts";
 
 type Run = { stop: boolean; answer?: (yes: boolean) => void };
 class Stopped extends Error {}
@@ -147,10 +147,108 @@ export class MockHost implements Host {
     run.answer?.(false);
   }
 
+  /** The made-up host keeps what is said while a turn runs, and sends it when the turn is done. */
+  queue(id: string, text: string) {
+    const s = this.find(id);
+    if (!s) return;
+    (s.queued ??= []).push({ id: `q${Date.now()}${s.queued.length}`, text });
+    this.emit(id);
+    const wait = setInterval(() => {
+      if (!this.find(id)) return clearInterval(wait);
+      if (s.status === "running" || s.status === "needs-you") return;
+      clearInterval(wait);
+      const next = s.queued?.shift();
+      this.emit(id);
+      if (next) this.send(id, next.text);
+    }, 300);
+  }
+
+  unqueue(id: string, message: string) {
+    const s = this.find(id);
+    if (!s) return;
+    s.queued = s.queued?.filter((m) => m.id !== message);
+    this.emit(id);
+  }
+
+  /** The made-up host suggests a few files of the made-up project, and two commands. */
+  complete(_id: string, text: string, offset: number): Promise<Suggestion[]> {
+    const word = /(^|\s)([@#/]\S*)$/.exec(text.slice(0, offset))?.[2];
+    if (!word) return Promise.resolve([]);
+    const start = offset - word.length;
+    const all: Suggestion[] =
+      word[0] === "/"
+        ? [
+            { id: "c1", label: "/rename", insert: "/rename ", kind: "command", description: "Rename this chat" },
+            { id: "c2", label: "/review", insert: "/review ", kind: "command", description: "Review the changes so far" },
+          ]
+        : ["package.json", "README.md", "src/app.ts", "src/auth/redirect.ts", "tests/redirect.test.ts"].map((f, i) => ({ id: `f${i}`, label: f, insert: `${word[0]}${f.split("/").pop()}`, kind: "file" as const }));
+    const typed = word.slice(1).toLowerCase();
+    return Promise.resolve(all.filter((s) => s.label.toLowerCase().includes(typed)).map((s) => ({ ...s, start, end: offset })));
+  }
+
+  readonly rewinds = false;
+  older() {}
+  rewind() {}
+  draftText() {}
+  onDraft() {}
+  customize() {}
+  mcpServer() {}
+  readonly settings: HostSetting[] = [];
+  setSetting() {}
+
+  /* The made-up host has no machine to open a shell on. */
+  readonly terminals = false;
+  terminalNew() {}
+  terminalInput() {}
+  terminalResize() {}
+  terminalClose() {}
+  onTerminal() {}
+
+  /* The made-up host gathers no changes: the pane shows what the turns edited. */
+  watchChanges() {}
+  unwatchChanges() {}
+  diff(): Promise<DiffLine[]> {
+    return Promise.resolve([]);
+  }
+  changeOp() {}
+
+  /** The made-up host's folders are the few it offers; there is nothing to look through. */
+  folders(): Promise<FolderList | null> {
+    return Promise.resolve(null);
+  }
+
+  /* The made-up sessions have one chat each. */
+  readonly manyChats = false;
+  chatNew() {}
+  chatSelect() {}
+  chatRemove() {}
+
   /** Yes or no to the tool call that is waiting. */
   confirm(id: string, yes: boolean) {
     this.#runs.get(id)?.answer?.(yes);
   }
+
+  /** The made-up sessions ask nothing, but one that did is marked as answered. */
+  answer(id: string, request: string, answers?: Record<string, Answer>) {
+    const part = this.find(id)?.turns.at(-1)?.parts.find((p) => p.kind === "ask" && p.id === request);
+    if (part?.kind !== "ask") return;
+    part.state = answers ? "answered" : "skipped";
+    for (const q of part.questions) {
+      const said = answers?.[q.id];
+      const label = (o: string) => q.options?.find((x) => x.id === o)?.label ?? o;
+      if (said !== undefined) q.answer = Array.isArray(said) ? said.map(label).join(", ") : typeof said === "boolean" ? (said ? "Yes" : "No") : typeof said === "string" ? label(said) : String(said);
+    }
+    this.emit(id);
+  }
+
+  /* The made-up host has no automations: the app shows them only for a host that does. */
+  readonly automations: Automations = { supported: false, on: false, items: [] };
+  onAutomations() {}
+  automationsOn() {}
+  saveAutomation() {}
+  enableAutomation() {}
+  runAutomation() {}
+  removeAutomation() {}
 
   rename(id: string, title: string) {
     const s = this.find(id);

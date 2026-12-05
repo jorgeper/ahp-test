@@ -23,75 +23,120 @@ Written 2026-12-03, after probing both agent hosts on this Mac with `ahp`/`ahp-t
 
 To repeat the probe: copy `Cargo.toml`, `Cargo.lock` and `src/` to a scratch folder and, in `dump::read`, add a `subscribe` to `ahp-automations://` and a `listAutomationTriggerDefinitions` call, then run `--dump`. Keep it out of the repo.
 
-## 1. Questions from the agent (likely a hang today)
+## 1. Questions from the agent — done 2026-12-04
 
-The agent can ask the person something: `chat/inputRequested`, then `chat/inputAnswerChanged` and `chat/inputCompleted`. Nothing in `src/` or `web/src/` handles these. A session whose agent asks a question probably shows "needs you" with nothing to answer.
+The agent can ask the person something. The standalone host sends it as a `chat/inputRequested` action after the agent's own `ask_user` tool call, with the questions already turned into typed fields (`text`, `number`, `integer`, `boolean`, `single-select`, `multi-select`). It sends a yes or no as a `single-select` with `True` and `False`.
 
-- First reproduce it: a prompt that makes Copilot call `ask_user`. Note that `autoReplyEnabled` on the host, when on, answers these automatically.
-- Core: carry the request into `view::turns` as its own part, and add an `answer` intent in `serve.rs` that dispatches the answer and completion.
-- App: draw the question in the chat with its choices or a text box (`web/src/chat.ts`), and add it to the `web/scripts/fakehost.ts` and `mock.ts` scripts.
-- Test: a recorded fixture like `tests/fixtures/chat-tool.json`, plus a `tests/serve.rs` case.
+- Core: the question is a part of its own (`view::Ask`, `kind: "ask"`), and the `ask_user` tool call beside it is left out. The `answer` intent (`serve.rs`) dispatches `chat/inputCompleted` with `accept` and the answers, or `decline` with none.
+- App: a card with a field for each question, Send and Skip (`questionCard` in `web/src/chat.ts`). What is filled in is kept while the person looks at another session. Afterwards the card shows what was answered.
+- The fake host asks one when a prompt says "ask" or "question". Tests: `view.rs`, `serve.rs` (unit), `tests/serve.rs`, `web/tests/bridge.test.ts`.
+- Tried on the real host with Copilot: an answer continues the turn, and Skip ends the question and the agent says it got no answer.
 
-## 2. Automations
+Left out:
+- Free text in place of a choice (`allowFreeformInput`): the host did not offer it, and what it expects back is not known.
+- Drafts are not shared with other clients (`chat/inputAnswerChanged`).
+- Limits on a field (`min`, `max`, `format`) are not checked on the page; the host is left to refuse.
 
-A saved prompt plus a session template (agent, folders, settings) that the host runs on triggers. Each run starts an ordinary session.
+## 2. Automations — done 2026-12-04
 
-Protocol (`ahp-automations://` channel):
-- Catalog: subscribe for the full list; then `automation/set` and `automation/removed` keep it current.
-- Edit: `automation/createRequested`, `automation/updateRequested` (partial; keep unknown fields), `automation/removed`. Each entry lists which operations it allows (`AutomationEntry.operations`).
-- Triggers: schedule (five-field cron and an IANA time zone; misfire policy, default run once) or a host-defined event (discovered with `listAutomationTriggerDefinitions`). No triggers means manual only.
-- `enabled` controls automatic runs only. `runAutomation` (with an idempotency `requestId`) always works.
-- `disableConditions`: for example, turn off after N runs.
-- History: run summaries per automation, older pages with `fetchAutomationRuns`, each run its own `ahp-automation-run:` channel. Sessions an automation started carry the automation and run they came from.
+A saved prompt plus a session template (agent, model, folder) that the host runs on a schedule or when asked. Each run starts an ordinary session, which carries the automation it came from.
 
-Steps:
-1. Turn it on for the standalone host. Find out whether a client may set `automationsEnabled` with `root/configChanged`, or whether it only comes from VS Code settings. Unverified.
-2. Core: subscribe to the catalog in `Host::open` when the host supports it (handle "Automations are disabled" as off, not as an error), keep it in `serve.rs`, and send an `automations` message to the app. Add intents: create, update, remove, enable, run now.
-3. App: an Automations view listing each one with its next run, last result and enabled switch. A create/edit form: title, prompt, agent, folder, schedule (cron with a readable summary, time zone defaulting to the Mac's), and "stop after N runs". Run history opens the run's session.
-4. On sessions an automation started, show "Started by <automation>" in the list and the chat header.
-5. Say plainly in the app that the host runs schedules, so the Mac must be awake with the host running. Missed runs follow the misfire policy.
+What the standalone host does (VS Code Agent Host 1.149.0):
+- A client may turn them on: `root/configChanged` with `automationsEnabled: true` is accepted. Subscribing to `ahp-automations://` works even while they are off; creating and running then fail with "Automations are disabled."
+- Create, update, remove, `runAutomation` and schedules all work. `nextRunAt` is set once a schedule is followed.
+- The only stop condition it takes is `afterDate`. `afterRuns` is refused.
+- It offers no event triggers (`listAutomationTriggerDefinitions` is empty).
 
-## 3. Messages while the agent works
+What was built:
+- Core: `src/automations.rs` (what is shown, and how the form becomes a definition, keeping what the form does not show). `serve.rs` subscribes to the catalog, sends an `automations` message, and takes `automationsOn`, `automationSave`, `automationEnable`, `automationRun` and `automationRemove`. A session's row carries `automation`.
+- App: the clock button in the list's bar, shown when the host has automations (`web/src/automations.ts`, `schedule.ts`). A dialog lists them with schedule, next run, runs and a pause switch; a form makes or edits one (name, prompt, agent, model, folder, when, time zone, stop after). A session one started says "Started by …" in its bar and has a clock in its row.
+- The fake host keeps automations and runs them by hand, but never by schedule.
 
-`chat/pendingMessageSet`, `chat/pendingMessageRemoved`, `chat/queuedMessagesReordered`. Lets the person send a follow-up during a running turn instead of the composer being blocked. The app already has a composer per session: add queued messages under it, with remove and reorder.
+Left out:
+- Older runs than the host sends at first (`fetchAutomationRuns`), and stopping a run from the dialog.
+- Event triggers and more than one schedule: kept as they are when edited, but not shown or changed.
+- The misfire policy is left at the host's default (run once).
 
-## 4. More than one chat per session
+## 3. Messages while the agent works — done 2026-12-04
 
-All three agents advertise fork and side chat. Requests `createChat` (with a source chat for a fork), `disposeChat`, `moveChat`; actions `session/chatAdded`, `session/chatRemoved`, `session/chatUpdated`, `session/chatsReordered`, `session/defaultChatChanged`, `chat/moved`. The core currently assumes the default chat. Needs tabs or a chat switcher in the session view.
+- [x] Sending while a turn runs queues the message (`chat/pendingMessageSet`, kind `queued`). The host starts it as the next turn by itself. Queued messages are listed above the composer, each with a remove button (`chat/pendingMessageRemoved`).
+- [x] Core: intents `queue` and `unqueue`, message `queued`. Checked on the real host.
 
-## 5. Suggestions as you type
+Left out: reordering (`chat/queuedMessagesReordered`), and a "send now" button. The core takes `steer: true` on `queue`, but on this host a steering message behaved the same as a queued one in a turn without tools, so there is no button for it yet.
 
-`completions` and `sessionConfigCompletions`, triggered by `@ # / space`: file and folder mentions, slash commands. Add a popup to the composer, with the core forwarding requests and results.
+## 4. More than one chat per session — done 2026-12-04
 
-## 6. Browsing the host's files
+- [x] A session with more than one chat shows its chats as tabs under the header: switch, close, and "+" for a new one. "New chat in this session" is also in the More menu.
+- [x] "Continue from here in a new chat" under a finished turn forks the chat up to and with that turn (`createChat` with a `fork` source).
+- [x] Core: intents `chatNew`, `chatSelect`, `chatRemove`, message `chats`. The core follows one chat at a time and turns to another when asked, or when the shown one is removed. Checked on the real host: new chat, a turn in it, switch back, fork, dispose.
 
-`resourceList`, `resourceRead`, `resourceResolve`, `createResourceWatch` (also write, copy, move, delete, mkdir). First use: replace the typed folder field on the welcome screen (`web/src/main.ts`) with a real folder picker. Later: open a file an agent mentions.
+Left out: side chats, `moveChat`, reordering, and a chat with another agent than its session's. Hidden chats are not listed. The stand-in host works in one chat of a session at a time.
 
-## 7. Changes per session
+## 5. Suggestions as you type — done 2026-12-04
 
-`chat/changesetsChanged` and `session/changesetsChanged`, plus `invokeChangesetOperation`. A changed-files panel with diffs and the operations the host offers (keep, undo, and so on). `view::Row` already has a `changes` field to build on.
+- [x] Typing `@` or `#` and a few letters lists matching files from the host; `/` at the start of a message lists its commands. Arrows choose, Enter or Tab takes one, Escape closes the list.
+- [x] What was picked goes along with the message as an attachment, as the host gave it. The core keeps the last 400 suggestions by id, so the page never handles the attachment itself.
+- [x] Core: intent `complete`, message `completions`; `send` takes `attachments`.
 
-## 8. Terminals
+Left out: commands that insert nothing and change a setting instead (`/autopilot on`, `/allow-all on`) are not offered. `sessionConfigCompletions` is not used. Not sent with a queued message or with the first message of a new session, which has no session to ask yet.
 
-`createTerminal` and `disposeTerminal`; `root.terminals`. A terminal pane on the host. Lower priority: needs a terminal emulator in the web view.
+## 6. Browsing the host's files — done 2026-12-04
 
-## 9. Host settings
+- [x] "Browse" beside the folder field on the welcome screen, and in the automation form, opens a folder chooser over the host's folders (`resourceList`), starting at the folder typed or the host's own. Folders beginning with a dot come last.
+- [x] Core: intent `folders`, message `folders`. A folder that cannot be read says why and leaves the chooser where it was.
 
-`root.config` carries a schema and values, changed with `root/configChanged`. A Settings section built from the schema (titles and descriptions are in it), starting with the useful ones: `automationsEnabled`, `globalAutoApproveEnabled`, `terminalAutoApproveEnabled`, `editAutoApprovePatterns`, `sandbox`, `mcpServers`, `memoryMode`, `autoReplyEnabled`. Check whether the host accepts these from a client before building it.
+Left out: opening a file an agent mentions, watching, and writing. `resourceRead` is used by item 7 only.
 
-## 10. Plugins and MCP servers per session
+## 7. Changes per session — done 2026-12-04
 
-`session/customizationsChanged`, `session/customizationToggled`, `session/customizationRemoved`, `session/mcpServerStartRequested`, `session/mcpServerStopRequested`, `session/mcpServerBackgroundRequested`, `session/serverToolsChanged`. A per-session list to turn tools on and off.
+- [x] The Changes pane shows what the host gathers, where it gathers anything: its changesets to choose from (this host: "Session" and "Working Set"), their files with counts and line-by-line diffs, and the operations it offers per file (this host: Accept and Discard, with the host's own confirmation text).
+- [x] Core: `src/changes.rs`; intents `changes`, `changesClose`, `diff`, `changeOp`; messages `changes`, `diff`. Diffs are worked out in the core from the before and after the host serves (`resourceRead`), with the `similar` crate.
+- [x] Checked on the real host: list, diff, accept one file, discard another.
 
-## 11. Editing history
+Found: `ahp-types` 1.1.0 reads a changeset's snapshot as a session, because its address begins like one, and fails. The core subscribes with a plain request and reads the state itself. Actions on the channel arrive normally. Also: in a git folder this host gives each session its own worktree.
 
-- `chat/truncated`: cut a chat back to a turn, for "edit and resend".
-- `fetchTurns`: page in older turns of a long chat instead of loading them all.
-- `chat/draftChanged`: keep the composer draft in step across clients.
+Left out: operations on a range of lines, changesets per turn (`{turnId}`), review marks, and diffs for more than 12 files at once (names and counts only). A session whose host gathers nothing keeps the old list built from the turns' edits.
 
-## 12. Canvases
+## 8. Terminals — done 2026-12-04
 
-`chat/canvasesChanged` and `canvas/stateChanged`, with `canvasesEnabled` on the host. Interactive content an agent presents. Least understood: read the protocol guide before planning it.
+- [x] "Terminal" in a session's More menu (and in the palette) opens a shell on the host's machine in a dock under the conversation, in the session's folder. It is a real terminal (xterm.js, in the app's colours): typing, colours, resize, full-screen programs. Closing the dock ends the shell; after `exit`, a key starts another.
+- [x] Core: intents `terminalNew`, `terminalInput`, `terminalResize`, `terminalClose`; messages `terminal`, `terminalData`, `terminalTitle`, `terminalExit`. The terminal is claimed by this client (`createTerminal` with a client claim). What it prints goes through `Auth::printed`, which masks this client's secrets and keeps control characters, where `shown` would strip them.
+- [x] Checked on the real host: a zsh, a command, a resize, `exit`.
+
+Left out: more than one terminal, terminals an agent's tool call owns (`root.terminals`), and keeping a shell alive while the dock is closed. New dependencies: `@xterm/xterm`, `@xterm/addon-fit`.
+
+## 9. Host settings — done 2026-12-04
+
+- [x] Settings has a "Host settings" page built from the host's schema: every setting that is a switch, a choice, a line of text or a number (100 on this host), with its title and description, and a field to find one. Read-only ones are shown disabled. Turning on anything named auto-approve asks first.
+- [x] Core: message `settings`, intent `setting` (checked against the schema: known key, not read-only, right type, one of the choices). Sent as `root/configChanged`. The host accepts these from a client; checked with `automationsEnabled`.
+
+Left out: settings that are lists or have parts (`mcpServers`, `sandbox`, `permissions`, `editAutoApprovePatterns`), and putting a setting back to "unset".
+
+## 10. Plugins and MCP servers per session — done 2026-12-04
+
+- [x] "Skills, plugins and servers" in a session's More menu opens a Tools tab in the side pane: the session's folders of skills, rules, agents and hooks with what is in each, its plugins, and its MCP servers with their state. Each has a switch for this session; an MCP server has Start and Stop.
+- [x] Core: `src/customs.rs`; message `customizations`; intents `customize` (`session/customizationToggled`, keeping decisions made for other scopes) and `mcpServer` (`session/mcpServerStartRequested` / `StopRequested`).
+- [x] Checked on the real host: listing (17 entries, one MCP server), a skill and a whole folder off and on again.
+
+Not checked on the real host: stopping and starting an MCP server (works against the stand-in). Left out: `session/customizationRemoved`, signing in to an MCP server that needs it, `session/mcpServerBackgroundRequested`, and the session's server tools.
+
+## 11. Editing history — done 2026-12-04
+
+- [x] Change an earlier message: an edit button beside each message you sent (shown on hover) takes that message, its answer and everything after it out of the conversation (`chat/truncated`), after asking, and puts its words back in the field.
+- [x] Earlier turns: when the host holds more of a long chat than it sent (`turnsNextCursor`), "Show earlier turns" at the top brings in the next page (`fetchTurns`). This closes C12 in `BUGS.md`.
+- [x] Drafts: what is being written is told to the host once typing rests (`chat/draftChanged`), and a draft the host holds fills the field when a session is opened with nothing typed.
+- [x] Core: intents `older`, `rewind`, `draft`; `chat` carries `more`; message `draft`. Checked on the real host: cut back to a turn, clear a chat, set and clear a draft.
+
+Not checked on the real host: `fetchTurns`, since no chat here was long enough to come in part (works against the stand-in). Left out: undoing the file changes of the turns taken out.
+
+## 12. Canvases — done 2026-12-04, first step only
+
+- [x] A chat's canvases are listed under the header: each with its title, what it says of itself, the extension it is from, and "Open", which opens its live page in the browser.
+- [x] Core: follows each canvas the open chat lists (`chat/canvasesChanged`, then a subscription per `ahp-canvas:` address and `canvas/stateChanged`); message `canvases`. Only an `http(s)` address is passed to the page.
+
+Not checked on the real host: `canvasesEnabled` is off there and no canvas extension is installed, so there was nothing to show. Built from the protocol types and tried against the stand-in host (say "show me a board").
+
+Left out, and a decision rather than a gap: showing a canvas inside the app. The Mac app refuses every page but its own (`AppDelegate.swift`, `decidePolicyFor`), which is what keeps a host from putting arbitrary pages in the window. Showing canvases inside would mean allowing framed pages from the host, and for a host on another machine reading them through `resourceRead`.
 
 ## Notes for all of these
 

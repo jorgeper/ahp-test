@@ -1,6 +1,9 @@
 //! Local Agent Host Protocol client.
 mod auth;
+mod automations;
+mod changes;
 mod connect;
+mod customs;
 mod discovery;
 mod dump;
 mod log;

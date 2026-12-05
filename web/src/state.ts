@@ -8,7 +8,7 @@ import type { Folds } from "./chat.ts";
 import { $, patch } from "./dom.ts";
 import { MockHost } from "./host.ts";
 import { seed } from "./seed.ts";
-import type { Diff, Session, ToolPart } from "./types.ts";
+import type { AskPart, Diff, Session, ToolPart } from "./types.ts";
 
 export const params = new URLSearchParams(location.search);
 export const wire = appWire() ?? (params.has("core") ? socketWire() : null);
@@ -26,7 +26,7 @@ export const phone = matchMedia("(max-width: 759.98px)");
 export const DAY = 24 * 60 * 60 * 1000;
 
 export type Filter = "all" | "needs" | "running";
-export type SideTab = "changes" | "details";
+export type SideTab = "changes" | "tools" | "details";
 
 /** What the person has chosen on the page. */
 export const ui = {
@@ -46,6 +46,8 @@ export const ui = {
 export const go = {
   select: (_id: string | null, _show = true): void => {},
   newSession: (): void => {},
+  /** Puts words in the field to be sent, in place of what is there. */
+  write: (_text: string): void => {},
 };
 
 export const current = () => host.find(ui.openId);
@@ -58,6 +60,11 @@ export const busy = (s: Session) => s.status === "running" || s.status === "need
 
 export function waitingTool(s: Session): ToolPart | undefined {
   return s.turns.at(-1)?.parts.find((p): p is ToolPart => p.kind === "tool" && p.state === "waiting");
+}
+
+/** What the agent asked and nobody has answered yet. */
+export function waitingAsk(s: Session): AskPart | undefined {
+  return s.turns.at(-1)?.parts.find((p): p is AskPart => p.kind === "ask" && p.state === "waiting");
 }
 
 /** Every file the session changed, with all its edits together. */

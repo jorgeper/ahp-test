@@ -35,6 +35,16 @@ impl Auth {
         text
     }
 
+    /// What a terminal prints, for the person's own screen: the credentials this client holds are masked,
+    /// and the rest is left as it is, since a terminal is drawn by its control characters.
+    pub fn printed(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for secret in &self.secrets {
+            text = text.replace(secret, "[redacted]");
+        }
+        text
+    }
+
     pub fn error(&self, method: &str, err: ClientError) -> anyhow::Error {
         if let ClientError::Rpc(rpc) = err {
             anyhow::anyhow!("{method}: {} (AHP {})", self.safe(&rpc.message), rpc.code)

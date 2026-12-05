@@ -3,7 +3,7 @@
    messages is the Mac app's web view, or in a browser a WebSocket to `scripts/dev.ts`. */
 
 import type { Alert, Change, Host, Setup, Where } from "./api.ts";
-import type { FromCore, Session, ToCore, ToolPart, Turn, View, WireTurn } from "./types.ts";
+import type { Answer, AutomationForm, Automations, DiffLine, FolderList, FromCore, HostSetting, Session, Suggestion, TerminalMessage, ToCore, ToolPart, Turn, View, WireTurn } from "./types.ts";
 
 /** What carries messages to and from the core. */
 export type Wire = { post(message: ToCore): void; listen(fn: (message: FromCore) => void): void };
@@ -103,7 +103,7 @@ export class BridgeHost implements Host {
   #fresh = false;
   #changes = new Set<(change: Change) => void>();
   #alerts = new Set<(alert: Alert) => void>();
-  #notices = new Set<(text: string) => void>();
+  #notices = new Set<(text: string, tone?: "error" | "info") => void>();
   #opens = new Set<(id: string) => void>();
   #commands = new Set<(name: string) => void>();
 
@@ -119,7 +119,7 @@ export class BridgeHost implements Host {
   onAlert(fn: (alert: Alert) => void) {
     this.#alerts.add(fn);
   }
-  onNotice(fn: (text: string) => void) {
+  onNotice(fn: (text: string, tone?: "error" | "info") => void) {
     this.#notices.add(fn);
   }
   onOpen(fn: (id: string) => void) {
@@ -159,6 +159,10 @@ export class BridgeHost implements Host {
         return this.#emit(null);
       case "sessions":
         return this.#rows(message.sessions);
+      case "automations":
+        this.automations = { supported: message.supported, on: message.on, items: message.automations };
+        for (const fn of this.#automationChanges) fn();
+        return;
       case "chat": {
         const s = this.find(message.session);
         if (!s) return;
@@ -167,7 +171,71 @@ export class BridgeHost implements Host {
         const last = turns.at(-1);
         const waiting = s.turns.filter((t) => t.id.startsWith("pending-") && !(last && last.prompt === t.prompt));
         s.turns = [...turns, ...waiting];
+        s.more = message.more ?? false;
         this.#model(s);
+        return this.#emit(s.id);
+      }
+      case "chats": {
+        const s = this.find(message.session);
+        if (!s) return;
+        s.chats = message.chats;
+        s.chat = message.open ?? undefined;
+        return this.#emit(s.id);
+      }
+      case "draft": {
+        const s = this.find(message.session);
+        if (!s || (s.hostDraft ?? "") === message.text) return;
+        s.hostDraft = message.text;
+        for (const fn of this.#draftHears) fn(s.id, message.text);
+        return;
+      }
+      case "canvases": {
+        const s = this.find(message.session);
+        if (!s) return;
+        s.canvases = message.items;
+        return this.#emit(s.id);
+      }
+      case "customizations": {
+        const s = this.find(message.session);
+        if (!s) return;
+        s.customs = message.items;
+        return this.#emit(s.id);
+      }
+      case "settings":
+        this.settings = message.settings;
+        return;
+      case "terminal":
+      case "terminalData":
+      case "terminalTitle":
+      case "terminalExit":
+        for (const fn of this.#terminalHears) fn(message);
+        return;
+      case "changes": {
+        const s = this.find(message.session);
+        if (!s) return;
+        const { type: _type, session: _session, ...gathered } = message;
+        s.gathered = gathered;
+        return this.#emit(s.id);
+      }
+      case "diff": {
+        const done = this.#diffAnswers.get(message.seq);
+        this.#diffAnswers.delete(message.seq);
+        return done?.(message.lines);
+      }
+      case "folders": {
+        const done = this.#folderAnswers.get(message.seq);
+        this.#folderAnswers.delete(message.seq);
+        return done?.({ path: message.path, parent: message.parent, folders: message.folders, error: message.error });
+      }
+      case "completions": {
+        const done = this.#answers.get(message.seq);
+        this.#answers.delete(message.seq);
+        return done?.(message.items);
+      }
+      case "queued": {
+        const s = this.find(message.session);
+        if (!s) return;
+        s.queued = message.messages;
         return this.#emit(s.id);
       }
       case "turn": {
@@ -178,10 +246,13 @@ export class BridgeHost implements Host {
         s.turns = s.turns.filter((t) => !t.id.startsWith("pending-"));
         this.#pending.delete(s.id);
         const at = s.turns.findIndex((t) => t.id === turn.id);
+        // Its row says what it waits for, so the list is drawn again when that changes, not for every word.
+        const waits = (t?: Turn) => t?.parts.filter((p) => (p.kind === "tool" || p.kind === "ask") && p.state === "waiting").map((p) => (p as { id: string }).id).join() ?? "";
+        const asked = waits(s.turns[at]) !== waits(turn);
         if (at >= 0) s.turns[at] = turn;
         else s.turns.push(turn);
         this.#model(s);
-        return this.#emit(s.id, at < 0 || s.turns[at]!.state !== "running");
+        return this.#emit(s.id, at < 0 || asked || s.turns[at]!.state !== "running");
       }
       case "notice": {
         const s = this.find(message.session);
@@ -195,7 +266,7 @@ export class BridgeHost implements Host {
           s.status = "error";
           return this.#emit(s.id);
         }
-        for (const fn of this.#notices) fn(sentence(message.text));
+        for (const fn of this.#notices) fn(sentence(message.text), message.tone);
         return;
       }
       case "down":
@@ -229,7 +300,7 @@ export class BridgeHost implements Host {
     const next: Session[] = rows.map((row) => {
       const was = old.get(row.id);
       // Until the host names a new session, it keeps the name the page gave it from its first words.
-      const s: Session = { ...row, title: row.title || was?.title || "", turns: was?.turns ?? [], model: was?.model ?? this.#picked.get(row.id) ?? "" };
+      const s: Session = { ...row, title: row.title || was?.title || "", turns: was?.turns ?? [], queued: was?.queued, chats: was?.chats, chat: was?.chat, gathered: was?.gathered, customs: was?.customs, more: was?.more, canvases: was?.canvases, hostDraft: was?.hostDraft, model: was?.model ?? this.#picked.get(row.id) ?? "" };
       if (was && !was.draft && this.#listed && row.id !== this.#open && was.status !== row.status) {
         if (row.status === "needs-you") this.#alert(s, "needs-you");
         else if (row.status === "error") this.#alert(s, "error");
@@ -299,7 +370,121 @@ export class BridgeHost implements Host {
     return session;
   }
 
-  send(id: string, text: string) {
+  #draftHears = new Set<(id: string, text: string) => void>();
+  /** Told when the host's draft for a session changes by another hand than this page's. */
+  onDraft(fn: (id: string, text: string) => void) {
+    this.#draftHears.add(fn);
+  }
+
+  readonly rewinds = true;
+
+  older(id: string) {
+    this.#wire.post({ type: "older", session: id });
+  }
+
+  rewind(id: string, turn?: string) {
+    this.#wire.post({ type: "rewind", session: id, turn });
+  }
+
+  draftText(id: string, text: string) {
+    const s = this.find(id);
+    // A session the host has not been told of has nowhere to keep it. What the host already has is not said again.
+    if (!s || s.draft || this.#pending.has(id) || (s.hostDraft ?? "") === text) return;
+    s.hostDraft = text;
+    this.#wire.post({ type: "draft", session: id, text });
+  }
+
+  customize(id: string, custom: string, on: boolean) {
+    this.#wire.post({ type: "customize", session: id, id: custom, on });
+  }
+
+  mcpServer(id: string, server: string, run: boolean) {
+    this.#wire.post({ type: "mcpServer", session: id, id: server, run });
+  }
+
+  settings: HostSetting[] = [];
+
+  setSetting(key: string, value: boolean | string | number) {
+    // Shown as changed at once; the host's own word follows, and is what stays.
+    const had = this.settings.find((s) => s.key === key);
+    if (had) had.value = value;
+    this.#wire.post({ type: "setting", key, value });
+  }
+
+  readonly terminals = true;
+  #terminalHears = new Set<(message: TerminalMessage) => void>();
+
+  terminalNew(id: string, cwd: string | undefined, cols: number, rows: number) {
+    this.#wire.post({ type: "terminalNew", id, cwd, cols, rows });
+  }
+
+  terminalInput(id: string, data: string) {
+    this.#wire.post({ type: "terminalInput", id, data });
+  }
+
+  terminalResize(id: string, cols: number, rows: number) {
+    this.#wire.post({ type: "terminalResize", id, cols, rows });
+  }
+
+  terminalClose(id: string) {
+    this.#wire.post({ type: "terminalClose", id });
+  }
+
+  onTerminal(fn: (message: TerminalMessage) => void) {
+    this.#terminalHears.add(fn);
+  }
+
+  #diffAnswers = new Map<number, (lines: DiffLine[]) => void>();
+
+  watchChanges(id: string, set?: string) {
+    this.#wire.post({ type: "changes", session: id, set });
+  }
+
+  unwatchChanges(id: string) {
+    this.#wire.post({ type: "changesClose", session: id });
+  }
+
+  diff(id: string, file: string): Promise<DiffLine[]> {
+    const seq = ++this.#asks;
+    this.#wire.post({ type: "diff", session: id, file, seq });
+    return new Promise((done) => {
+      this.#diffAnswers.set(seq, done);
+      setTimeout(() => this.#diffAnswers.delete(seq) && done([]), 8000);
+    });
+  }
+
+  changeOp(id: string, operation: string, file?: string) {
+    this.#wire.post({ type: "changeOp", session: id, operation, file });
+  }
+
+  #folderAnswers = new Map<number, (list: FolderList | null) => void>();
+
+  folders(path?: string): Promise<FolderList | null> {
+    const seq = ++this.#asks;
+    this.#wire.post({ type: "folders", path, seq });
+    return new Promise((done) => {
+      this.#folderAnswers.set(seq, done);
+      setTimeout(() => this.#folderAnswers.delete(seq) && done(null), 8000);
+    });
+  }
+
+  #asks = 0;
+  #answers = new Map<number, (items: Suggestion[]) => void>();
+
+  complete(id: string, text: string, offset: number): Promise<Suggestion[]> {
+    const s = this.find(id);
+    // A session the host has not been told of yet has nobody to ask.
+    if (!s || s.draft || this.#pending.has(id)) return Promise.resolve([]);
+    const seq = ++this.#asks;
+    this.#wire.post({ type: "complete", session: id, text, offset, seq });
+    return new Promise((done) => {
+      this.#answers.set(seq, done);
+      // A question that is never answered must not be waited on for good.
+      setTimeout(() => this.#answers.delete(seq) && done([]), 5000);
+    });
+  }
+
+  send(id: string, text: string, _files?: string[], picked?: string[]) {
     const s = this.find(id);
     if (!s) return;
     const model = this.#picked.get(id);
@@ -310,12 +495,34 @@ export class BridgeHost implements Host {
       this.#pending.add(id);
       this.#asked = id;
       this.#wire.post({ type: "create", session: id, agent: s.agent, cwd: s.cwd.trim() || undefined, text, model });
-    } else this.#wire.post({ type: "send", session: id, text, model });
+    } else this.#wire.post({ type: "send", session: id, text, model, attachments: picked?.length ? picked : undefined });
     // Shown at once; the host's own account of the turn takes its place when it comes.
     s.turns.push({ id: `pending-${++made}`, prompt: text, parts: [], state: "running", started: Date.now(), model });
     s.status = "running";
     s.updated = Date.now();
     this.#emit(id);
+  }
+
+  queue(id: string, text: string) {
+    this.#wire.post({ type: "queue", session: id, text, model: this.#picked.get(id) });
+  }
+
+  unqueue(id: string, message: string) {
+    this.#wire.post({ type: "unqueue", session: id, id: message });
+  }
+
+  readonly manyChats = true;
+
+  chatNew(id: string, fork?: string) {
+    this.#wire.post({ type: "chatNew", session: id, fork });
+  }
+
+  chatSelect(id: string, chat: string) {
+    this.#wire.post({ type: "chatSelect", session: id, chat });
+  }
+
+  chatRemove(id: string, chat: string) {
+    this.#wire.post({ type: "chatRemove", session: id, chat });
   }
 
   cancel(id: string) {
@@ -328,8 +535,39 @@ export class BridgeHost implements Host {
     if (part) this.#wire.post({ type: "confirm", session: id, tool: part.id, yes, option });
   }
 
+  answer(id: string, request: string, answers?: Record<string, Answer>) {
+    this.#wire.post({ type: "answer", session: id, request, answers });
+  }
+
   rename(id: string, title: string) {
     this.#wire.post({ type: "rename", session: id, title });
+  }
+
+  automations: Automations = { supported: false, on: false, items: [] };
+  #automationChanges: (() => void)[] = [];
+
+  onAutomations(fn: () => void) {
+    this.#automationChanges.push(fn);
+  }
+
+  automationsOn(on: boolean) {
+    this.#wire.post({ type: "automationsOn", on });
+  }
+
+  saveAutomation(form: AutomationForm, id?: string) {
+    this.#wire.post({ type: "automationSave", id, ...form });
+  }
+
+  enableAutomation(id: string, on: boolean) {
+    this.#wire.post({ type: "automationEnable", id, on });
+  }
+
+  runAutomation(id: string) {
+    this.#wire.post({ type: "automationRun", id });
+  }
+
+  removeAutomation(id: string) {
+    this.#wire.post({ type: "automationRemove", id });
   }
 
   archive(id: string, on: boolean) {

@@ -1,5 +1,6 @@
 /* What is this app's own: how tofu's pieces and the proposed ones are put together here. */
 @import "tofu/tofu.css";
+@import "@xterm/xterm/css/xterm.css";
 @import "./proposed.css";
 
 /* ---------- The bars ---------- */

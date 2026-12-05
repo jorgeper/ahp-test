@@ -15,6 +15,8 @@ pub struct Host<'a> {
     directory: Option<String>,
     authenticated: bool,
     pub provider: String,
+    /// The name this client gave the host for itself: what a terminal of its own is claimed with.
+    pub id: String,
     /// The protocol version the host chose.
     pub protocol: String,
 }
@@ -28,9 +30,10 @@ impl<'a> Host<'a> {
     ) -> Result<Self> {
         let auth = Auth::new(target);
         let events = client.events();
+        let id = format!("ahp-core-{}", Uuid::new_v4());
         let init = client
             .initialize(
-                format!("ahp-core-{}", Uuid::new_v4()),
+                id.clone(),
                 SUPPORTED_PROTOCOL_VERSIONS
                     .iter()
                     .map(|s| s.to_string())
@@ -69,6 +72,7 @@ impl<'a> Host<'a> {
             directory,
             authenticated: false,
             protocol: init.protocol_version,
+            id,
         })
     }
 
@@ -261,12 +265,28 @@ impl<'a> Host<'a> {
         result
     }
 
+    /// Turns the conversation to another of the session's chats.
+    pub async fn turn_to(&self, open: &mut Conversation, chat_uri: &str) -> Result<()> {
+        if open.chat.resource == chat_uri {
+            return Ok(());
+        }
+        let snap = snapshot(self.client, &self.auth, chat_uri).await?;
+        let SnapshotState::Chat(chat) = snap.state else {
+            bail!("host did not return a chat")
+        };
+        let old = std::mem::replace(&mut open.chat, chat);
+        open.chat_seq = snap.from_seq;
+        let _ = self.client.unsubscribe(old.resource.clone()).await;
+        Ok(())
+    }
+
     pub async fn send(
         &mut self,
         provider: &str,
         chat: &ChatState,
         text: &str,
         model: Option<&str>,
+        attachments: Vec<Value>,
     ) -> Result<String> {
         ensure!(chat.active_turn.is_none(), "a turn is already running");
         self.sign_in(provider, false).await?;
@@ -274,6 +294,9 @@ impl<'a> Host<'a> {
         let mut message = json!({"text":text,"origin":{"kind":"user"}});
         if let Some(model) = model {
             message["model"] = json!({"id":model});
+        }
+        if !attachments.is_empty() {
+            message["attachments"] = json!(attachments);
         }
         self.dispatch(
             &chat.resource,
@@ -305,7 +328,7 @@ pub fn needs_sign_in(agent: &AgentInfo) -> bool {
             .any(|r| r.required.unwrap_or(true))
 }
 
-fn directory_uri(path: &str) -> Result<String> {
+pub fn directory_uri(path: &str) -> Result<String> {
     if path.starts_with("file://") {
         let url = url::Url::parse(path)?;
         ensure!(
@@ -385,7 +408,7 @@ pub async fn prompt(host: &mut Host<'_>, prompt: &str) -> Result<()> {
     let mut open = host.select(&uri).await?;
     let mut ready = false;
     let id = host
-        .send(&open.session.provider, &open.chat, prompt, None)
+        .send(&open.session.provider, &open.chat, prompt, None, vec![])
         .await?;
     let mut printed = 0;
     loop {

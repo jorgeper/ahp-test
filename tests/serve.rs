@@ -27,6 +27,7 @@ async fn host(listener: TcpListener, agents: Value) -> Result<Vec<Value>> {
     let mut socket = accept_async(stream).await?;
     let mut dispatched = Vec::new();
     let mut seq = 0;
+    let mut asking = Value::Null;
     while let Some(frame) = socket.next().await {
         // The core may leave without a goodbye; either way it is done.
         let Ok(frame) = frame else { break };
@@ -54,7 +55,27 @@ async fn host(listener: TcpListener, agents: Value) -> Result<Vec<Value>> {
             "dispatchAction" => {
                 let action = request["params"]["action"].clone();
                 dispatched.push(action.clone());
-                if action["type"] == "chat/turnStarted" {
+                // A turn that says "ask" is answered with a question, and ends once that is answered.
+                if action["type"] == "chat/turnStarted" && action["message"]["text"] == "ask" {
+                    asking = action["turnId"].clone();
+                    for action in [
+                        action,
+                        json!({"type":"chat/inputRequested","request":{"id":"r1","message":"Which?","questions":[
+                            {"kind":"single-select","id":"area","message":"Area","options":[{"id":"x","label":"X"}]},
+                            {"kind":"text","id":"details","message":"Details"}]}}),
+                    ] {
+                        seq += 1;
+                        out.push(json!({"method":"action","params":{"channel":CHAT,"serverSeq":seq,"action":action}}));
+                    }
+                } else if action["type"] == "chat/inputCompleted" {
+                    for action in [
+                        action,
+                        json!({"type":"chat/turnComplete","turnId":asking,"duration":10}),
+                    ] {
+                        seq += 1;
+                        out.push(json!({"method":"action","params":{"channel":CHAT,"serverSeq":seq,"action":action}}));
+                    }
+                } else if action["type"] == "chat/turnStarted" {
                     let turn = action["turnId"].clone();
                     for action in [
                         action,
@@ -161,13 +182,46 @@ async fn the_app_lists_opens_and_sends_through_the_core() -> Result<()> {
     say(json!({"type":"dance"}));
     assert_eq!(next("notice")["tone"], "error");
 
+    // The agent asks something: it is drawn as a question, and the answer goes back in the protocol's shape.
+    say(json!({"type":"send","session":SESSION,"text":"ask"}));
+    let asked = loop {
+        let turn = next("turn");
+        if turn["turn"]["parts"][0]["kind"] == "ask" {
+            break turn;
+        }
+    };
+    assert_eq!(asked["turn"]["parts"][0]["state"], "waiting");
+    assert_eq!(asked["turn"]["parts"][0]["questions"][1]["kind"], "text");
+    say(
+        json!({"type":"answer","session":SESSION,"request":"r1","answers":{"area":"x","details":"hello"}}),
+    );
+    let answered = loop {
+        let turn = next("turn");
+        if turn["turn"]["state"] == "complete" {
+            break turn;
+        }
+    };
+    assert_eq!(answered["turn"]["parts"][0]["state"], "answered");
+    assert_eq!(answered["turn"]["parts"][0]["questions"][0]["answer"], "X");
+    say(json!({"type":"answer","session":SESSION,"request":"r1"}));
+    assert_eq!(
+        next("notice")["text"],
+        "this is no longer waiting for an answer"
+    );
+
     // Closing the app's end is how the app says it is done.
     drop(say);
     drop(stdin);
     let status = tokio::task::spawn_blocking(move || child.wait()).await??;
     assert!(status.success());
     let dispatched = host.await??;
-    assert_eq!(dispatched.len(), 1);
+    assert_eq!(dispatched.len(), 3);
+    assert_eq!(
+        dispatched[2],
+        json!({"type":"chat/inputCompleted","requestId":"r1","response":"accept","answers":{
+            "area":{"state":"submitted","value":{"kind":"selected","value":"x"}},
+            "details":{"state":"submitted","value":{"kind":"text","value":"hello"}}}})
+    );
     assert_eq!(dispatched[0]["message"]["text"], "ping");
     assert_eq!(dispatched[0]["message"]["model"]["id"], "m1");
     Ok(())

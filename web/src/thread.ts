@@ -1,11 +1,12 @@
 /* The conversation itself, or what stands in its place: the form that asks for a host, the welcome to a new
    session. */
 
-import { toast } from "tofu";
+import { ask, toast } from "tofu";
 import { drawTurn, type ChatActs } from "./chat.ts";
 import { grow, input, yieldKeys } from "./composer.ts";
 import { clearConnect, connectForm } from "./connect.ts";
 import { button, ico, make, patch, seg } from "./dom.ts";
+import { chooseFolder } from "./folders.ts";
 import { agentOf, busy, current, folderName, folds, go, host, nearBottom, redraw, thread, toBottom, ui } from "./state.ts";
 import type { Session } from "./types.ts";
 
@@ -18,6 +19,21 @@ const acts: ChatActs = {
         toast(part.tool === "edit" ? "Edits in this session will not be asked about again" : `${part.input?.split(" ").slice(0, 2).join(" ")} will not be asked about again`);
         if (ui.openId) host.confirm(ui.openId, true, undefined, part.id);
       },
+  answer: (part, answers) => ui.openId && host.answer(ui.openId, part.id, answers),
+  edit: host.rewinds
+    ? async (turn) => {
+        const s = current();
+        if (!s) return;
+        if (busy(s)) return void toast("A turn is running. Stop it first, or wait for it.");
+        const at = s.turns.findIndex((t) => t.id === turn.id);
+        const after = s.turns.length - at - 1;
+        const body = `${after ? `This message, its answer and the ${after === 1 ? "turn" : `${after} turns`} after it` : "This message and its answer"} are taken out of the conversation, and the message is put back in the field for you to change. Files that were changed stay as they are.`;
+        if (!(await ask({ title: "Change this message?", body, ok: "Take it back", danger: true }))) return;
+        host.rewind(s.id, s.turns[at - 1]?.id);
+        go.write(turn.prompt);
+      }
+    : undefined,
+  fork: host.manyChats ? (turn) => ui.openId && host.chatNew(ui.openId, turn.id) : undefined,
   retry: (turn) => {
     const s = current();
     if (!s) return;
@@ -57,10 +73,26 @@ function welcome(s: Session): HTMLElement {
     }
     folders.addEventListener("change", () => host.setFolder(s.id, folders.value));
   }
-  picks.append(
-    seg<string>("Agent", host.view.agents.map((a) => [a.id, a.name]), s.agent, (a) => host.setAgent(s.id, a), false),
-    folders,
-  );
+  picks.append(seg<string>("Agent", host.view.agents.map((a) => [a.id, a.name]), s.agent, (a) => host.setAgent(s.id, a), false), folders);
+  // A real host's folders can be looked through, and one chosen.
+  if (host.real) {
+    picks.append(
+      button("t-btn small", {
+        icon: "folder",
+        text: "Browse",
+        on: async () => {
+          const chosen = await chooseFolder(current()?.cwd);
+          const now = current();
+          if (chosen && now?.draft) {
+            host.setFolder(now.id, chosen);
+            // A field that is kept across a redraw keeps what was typed in it, so it is told here.
+            if (folders instanceof HTMLInputElement) folders.value = chosen;
+            drawThread();
+          }
+        },
+      }),
+    );
+  }
   box.append(make("h1", "", "What should we work on?"), where, picks);
   const agent = agentOf(s);
   if (agent && !agent.signedIn) {
@@ -123,7 +155,15 @@ export function drawThread(stick = false) {
   thread.className = "p-thread";
   thread.style.height = "";
   // Turns that are as they were are left as they are, with what was selected or scrolled in them.
-  redraw(thread, s.turns.map((t) => drawTurn(t, s, agentOf(s), folds, acts)));
+  const turns: HTMLElement[] = s.turns.map((t) => drawTurn(t, s, agentOf(s), folds, acts));
+  // A long conversation comes in part: the rest is asked for when wanted.
+  if (s.more) {
+    const older = make("div", "p-older");
+    older.dataset.key = "older";
+    older.append(button("t-btn small", { icon: "up", text: "Show earlier turns", on: () => ui.openId && host.older(ui.openId) }));
+    turns.unshift(older);
+  }
+  redraw(thread, turns);
   if (stick || near) toBottom();
 }
 

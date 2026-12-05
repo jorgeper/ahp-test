@@ -1,9 +1,10 @@
 /* Settings, on tofu's Settings sheet. Theme and motion really change; the rest is kept only while the page is
    open, to show what would be there. */
 
-import { askText, getMotion, getTheme, initials, setMotion, setTheme, Settings, settingsGroup, toast, type Motion, type SettingsOptions, type Theme } from "tofu";
+import { ask, askText, getMotion, getTheme, initials, setMotion, setTheme, Settings, settingsGroup, toast, type Motion, type SettingsOptions, type Theme } from "tofu";
 import { button, ico, make, seg } from "./dom.ts";
 import type { Host } from "./api.ts";
+import type { HostSetting } from "./types.ts";
 
 const me = { name: "Ada Lovelace", login: "ada-l" };
 
@@ -34,6 +35,76 @@ function keys(name: string, ...press: string[]): HTMLElement {
   const end = make("span", "shortcuts");
   for (const k of press) end.append(make("kbd", "", k));
   return row(name, end);
+}
+
+/** One of the host's settings as a row with its control. A change is sent as it is made. */
+function hostSetting(host: Host, s: HostSetting): HTMLElement {
+  const now = s.value ?? s.default;
+  let control: HTMLElement;
+  if (s.kind === "switch") {
+    const input = make("input", "t-switch");
+    input.type = "checkbox";
+    input.checked = now === true;
+    input.addEventListener("change", async () => {
+      // Letting every tool call through unasked is not something to turn on by a slip.
+      if (input.checked && /autoApprove/i.test(s.key) && !(await ask({ title: `Turn on “${s.title}”?`, body: s.description ?? "Agents on this host will then act without asking.", ok: "Turn on", danger: true }))) {
+        input.checked = false;
+        return;
+      }
+      host.setSetting(s.key, input.checked);
+    });
+    control = input;
+  } else if (s.kind === "choice") {
+    const select = make("select", "t-select small");
+    if (now === undefined) select.append(make("option", "", "Default"));
+    for (const c of s.choices ?? []) {
+      const o = make("option", "", c.label);
+      o.value = c.id;
+      o.selected = c.id === now;
+      select.append(o);
+    }
+    select.addEventListener("change", () => select.value && host.setSetting(s.key, select.value));
+    control = select;
+  } else {
+    const input = make("input", "t-input small host-setting-text");
+    input.type = s.kind === "number" ? "number" : "text";
+    input.value = now === undefined ? "" : String(now);
+    input.placeholder = "Default";
+    input.spellcheck = false;
+    input.addEventListener("change", () => {
+      if (s.kind === "number") {
+        if (input.value.trim() !== "" && Number.isFinite(Number(input.value))) host.setSetting(s.key, Number(input.value));
+      } else host.setSetting(s.key, input.value);
+    });
+    control = input;
+  }
+  control.setAttribute("aria-label", s.title);
+  if (s.readOnly) control.setAttribute("disabled", "");
+  const r = row(s.title, control, s.description ?? "");
+  r.classList.add("host-setting");
+  r.dataset.words = `${s.title} ${s.key} ${s.description ?? ""}`.toLowerCase();
+  return r;
+}
+
+/** The host's settings, with a field to find one among the many. */
+function hostSettings(host: Host): Node[] {
+  const find = make("input", "t-input host-setting-find");
+  find.type = "search";
+  find.placeholder = "Find a setting";
+  find.setAttribute("aria-label", "Find a setting");
+  const rows = host.settings.map((s) => hostSetting(host, s));
+  const none = make("div", "host-setting-none", "No setting matches.");
+  none.hidden = true;
+  find.addEventListener("input", () => {
+    const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const r of rows) {
+      r.hidden = !words.every((w) => r.dataset.words?.includes(w));
+      if (!r.hidden) shown++;
+    }
+    none.hidden = shown > 0;
+  });
+  return [find, settingsGroup(undefined, [...rows, none], "These are the host's own settings: a change here holds for every app that uses this host. Settings that are lists or have parts are not shown.")];
 }
 
 /** For a real host: only what is true and what works. The mock's other pages show what could be there. */
@@ -82,6 +153,17 @@ function realOptions(host: Host, close: () => Promise<void>): SettingsOptions {
               ),
             ],
           },
+          ...(host.settings.length
+            ? [
+                {
+                  name: "Host settings",
+                  icon: "settings" as const,
+                  sub: "How the host itself behaves, for every app that uses it",
+                  value: String(host.settings.length),
+                  draw: () => hostSettings(host),
+                },
+              ]
+            : []),
           {
             name: "Agents",
             icon: "users",

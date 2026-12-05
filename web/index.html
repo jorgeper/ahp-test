@@ -22,6 +22,7 @@
           <tofu-icon class="t-me-caret" name="chevron-down"></tofu-icon>
         </button>
         <span class="t-spacer"></span>
+        <button class="t-btn icon quiet" id="automations" type="button" aria-label="Automations" title="Automations" hidden><tofu-icon name="clock"></tofu-icon></button>
         <button class="t-btn icon quiet" id="find" type="button" aria-label="Find (⌘K)" title="Find (⌘K)"><tofu-icon name="search"></tofu-icon></button>
         <button class="t-btn icon quiet" id="new" type="button" aria-label="New session (N)" title="New session (N)"><tofu-icon name="add"></tofu-icon></button>
       </div>
@@ -33,8 +34,11 @@
   <section class="t-app-main">
     <header class="t-bar solid"><div class="t-bar-in bar-row" id="head"></div></header>
     <div id="strip"></div>
+    <div id="chats" hidden></div>
+    <div id="canvases" hidden></div>
     <div class="t-app-scroll" id="scroll"><div id="thread"></div></div>
     <div class="composer-wrap" id="composer"></div>
+    <div id="term" hidden></div>
   </section>
   <aside class="p-app-side" id="side" hidden></aside>
 </div>

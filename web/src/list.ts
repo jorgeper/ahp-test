@@ -1,7 +1,7 @@
 /* The list of sessions down the side, and the line about the host under it. */
 
 import { $, ago, base, button, ico, make, seg } from "./dom.ts";
-import { busy, DAY, type Filter, folderName, go, host, redraw, ui, waitingTool } from "./state.ts";
+import { busy, DAY, type Filter, folderName, go, host, redraw, ui, waitingAsk, waitingTool } from "./state.ts";
 import type { Part, Session } from "./types.ts";
 
 const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[#*`>|]/g, "").replace(/\s+/g, " ").trim();
@@ -20,6 +20,8 @@ function about(s: Session): { text: string; tone: "" | "warn" | "danger" } {
   }
   const wait = waitingTool(s);
   if (wait) return { text: wait.tool === "edit" ? `Wants to edit ${wait.diffs?.[0]?.file ?? "a file"}` : wait.input ? `Wants to run ${wait.input}` : (wait.question ?? wait.title), tone: "warn" };
+  const ask = waitingAsk(s);
+  if (ask) return { text: ask.message ?? ask.questions[0]?.message ?? "Asks you something", tone: "warn" };
   const last = turn.parts.at(-1);
   if (s.status === "running") return { text: !last ? "Starting…" : last.kind === "tool" ? last.title : last.kind === "thinking" ? "Thinking…" : "Writing…", tone: "" };
   if (s.status === "error") {
@@ -59,6 +61,12 @@ function sessionRow(s: Session): HTMLElement {
   const say = about(s);
   main.append(make("span", "t-item-title", s.title || "New session"), make("span", `t-item-sub ${say.tone}`, say.text));
   const end = make("span", "t-item-end");
+  if (s.automation) {
+    const by = ico("clock", 14);
+    by.classList.add("row-auto");
+    by.setAttribute("title", "Started by an automation");
+    end.append(by);
+  }
   if (s.status === "needs-you") end.append(make("span", "t-dot warn live"));
   else if (s.status === "running") end.append(make("span", "t-spinner"));
   else if (s.status === "error") end.append(make("span", "t-dot danger"));

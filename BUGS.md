@@ -43,7 +43,7 @@ State on 2026-12-03: 43 of 46 fixed, and the terminal interface removed. Checked
 - [x] C9. Enter that confirms an IME candidate sends the message; Esc that cancels one stops the turn. (`web/src/main.ts`)
 - [x] C10. The turn id goes into a selector unescaped. (`web/src/main.ts`)
 - [x] C11. Redraws close the More menu and move focus out of the list and the folder field. (`web/src/main.ts`)
-- [ ] C12. Older turns of a long chat are never fetched. (`src/session.rs`) — also in `PLAN.md` item 11.
+- [x] C12. Older turns of a long chat are never fetched. (`src/session.rs`) — fixed 2026-12-04 with `PLAN.md` item 11: "Show earlier turns" asks for them with `fetchTurns`.
 - [x] C13. A folder that is not a `file://` path cannot be used for a new session from the app. (`src/session.rs` `directory_uri`)
 
 ## D. Terminal interface only

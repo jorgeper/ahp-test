@@ -46,6 +46,9 @@ pub struct Row {
     pub activity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Changes>,
+    /// The automation that started it, when one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -85,6 +88,7 @@ pub enum Part {
         seconds: Option<f64>,
     },
     Tool(Tool),
+    Ask(Ask),
     Note {
         text: String,
     },
@@ -116,6 +120,52 @@ pub struct Tool {
     /// True when the yes or no is about what the tool brought back, not about running it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub result: bool,
+}
+
+/// Something the agent asks the person, with a field for each thing it wants to know.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// An address the agent wants the person to open or look at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub questions: Vec<Question>,
+    /// "waiting" for the person, "answered", "skipped", or "gone" when the turn ended with no answer.
+    pub state: &'static str,
+}
+
+#[derive(Serialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    /// "text", "number", "integer", "boolean", "single-select" or "multi-select".
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub message: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<AskOption>,
+    /// What the field starts as: a string, a number or a yes or no, as the kind has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial: Option<serde_json::Value>,
+    /// What was answered, in words, once it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct AskOption {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -205,6 +255,10 @@ pub fn row(s: &SessionSummary, auth: &Auth) -> Row {
             removed: c.deletions.unwrap_or(0),
             files: c.files.unwrap_or(0),
         }),
+        automation: match &s.origin {
+            Some(SessionOrigin::Automation(o)) => Some(o.automation.clone()),
+            _ => None,
+        },
     }
 }
 
@@ -304,8 +358,14 @@ fn files(message: &Message) -> Vec<String> {
 
 fn parts(source: &[ResponsePart], auth: &Auth, live: bool) -> Vec<Part> {
     let mut out = Vec::new();
+    // The question is drawn as a question: the tool call the agent made to ask it says the same in code.
+    let asks = source
+        .iter()
+        .any(|p| matches!(p, ResponsePart::InputRequest(_)));
     for part in source {
         match part {
+            ResponsePart::ToolCall(p) if asks && tool_name(&p.tool_call) == "ask_user" => {}
+            ResponsePart::InputRequest(p) => out.push(Part::Ask(ask(p, auth, live))),
             ResponsePart::Markdown(p) if !p.content.is_empty() => out.push(Part::Markdown {
                 text: auth.shown(&p.content),
             }),
@@ -328,6 +388,116 @@ fn parts(source: &[ResponsePart], auth: &Auth, live: bool) -> Vec<Part> {
         }
     }
     out
+}
+
+fn tool_name(call: &ToolCallState) -> &str {
+    match call {
+        ToolCallState::Streaming(t) => &t.tool_name,
+        ToolCallState::PendingConfirmation(t) => &t.tool_name,
+        ToolCallState::Running(t) => &t.tool_name,
+        ToolCallState::PendingResultConfirmation(t) => &t.tool_name,
+        ToolCallState::Completed(t) => &t.tool_name,
+        ToolCallState::Cancelled(t) => &t.tool_name,
+        _ => "",
+    }
+}
+
+fn ask(part: &InputRequestResponsePart, auth: &Auth, live: bool) -> Ask {
+    let request = &part.request;
+    let answers = request.answers.as_ref();
+    let questions = request
+        .questions
+        .iter()
+        .flatten()
+        .filter_map(|q| {
+            let (id, kind, title, message, required) = match q {
+                ChatInputQuestion::Text(q) => (&q.id, "text", &q.title, &q.message, q.required),
+                ChatInputQuestion::Number(q) => (&q.id, "number", &q.title, &q.message, q.required),
+                ChatInputQuestion::Integer(q) => {
+                    (&q.id, "integer", &q.title, &q.message, q.required)
+                }
+                ChatInputQuestion::Boolean(q) => {
+                    (&q.id, "boolean", &q.title, &q.message, q.required)
+                }
+                ChatInputQuestion::SingleSelect(q) => {
+                    (&q.id, "single-select", &q.title, &q.message, q.required)
+                }
+                ChatInputQuestion::MultiSelect(q) => {
+                    (&q.id, "multi-select", &q.title, &q.message, q.required)
+                }
+                ChatInputQuestion::Unknown(_) => return None,
+            };
+            let options = match q {
+                ChatInputQuestion::SingleSelect(q) => q.options.as_slice(),
+                ChatInputQuestion::MultiSelect(q) => q.options.as_slice(),
+                _ => &[],
+            };
+            let initial = match q {
+                ChatInputQuestion::Text(q) => {
+                    q.default_value.as_ref().map(|v| auth.shown(v).into())
+                }
+                ChatInputQuestion::Number(q) | ChatInputQuestion::Integer(q) => {
+                    q.default_value.map(Into::into)
+                }
+                ChatInputQuestion::Boolean(q) => q.default_value.map(Into::into),
+                _ => None,
+            };
+            let label = |id: &String| {
+                options
+                    .iter()
+                    .find(|o| &o.id == id)
+                    .map_or(id, |o| &o.label)
+                    .clone()
+            };
+            let answer = answers.and_then(|a| a.get(id)).and_then(|a| match a {
+                ChatInputAnswer::Draft(a) | ChatInputAnswer::Submitted(a) => Some(match &a.value {
+                    ChatInputAnswerValue::Text(v) => v.value.clone(),
+                    ChatInputAnswerValue::Number(v) => v.value.to_string(),
+                    ChatInputAnswerValue::Boolean(v) => if v.value { "Yes" } else { "No" }.into(),
+                    ChatInputAnswerValue::Selected(v) => label(&v.value),
+                    ChatInputAnswerValue::SelectedMany(v) => {
+                        v.value.iter().map(label).collect::<Vec<_>>().join(", ")
+                    }
+                    ChatInputAnswerValue::Unknown(_) => return None,
+                }),
+                ChatInputAnswer::Skipped(_) => None,
+            });
+            Some(Question {
+                id: id.clone(),
+                kind,
+                // A title that only repeats the question adds nothing.
+                title: title
+                    .as_ref()
+                    .filter(|t| *t != message)
+                    .map(|t| auth.shown(t)),
+                message: auth.shown(message),
+                required: required.unwrap_or(false),
+                options: options
+                    .iter()
+                    .map(|o| AskOption {
+                        id: o.id.clone(),
+                        label: auth.shown(&o.label),
+                        description: o.description.as_ref().map(|d| auth.shown(d)),
+                        recommended: o.recommended.unwrap_or(false),
+                    })
+                    .collect(),
+                initial,
+                answer: answer.filter(|a| !a.is_empty()).map(|a| auth.shown(&a)),
+            })
+        })
+        .collect();
+    Ask {
+        id: request.id.clone(),
+        message: request.message.as_ref().map(|m| auth.shown(m)),
+        url: request.url.as_ref().map(|u| auth.shown(u)),
+        questions,
+        state: match part.response {
+            Some(ChatInputResponseKind::Accept) => "answered",
+            Some(_) => "skipped",
+            None if live => "waiting",
+            None => "gone",
+        },
+    }
 }
 
 /// Which of the interface's few kinds of tool this is, going by its name.
@@ -601,6 +771,197 @@ fn tool(call: &ToolCallState, auth: &Auth, live: bool) -> Option<Tool> {
     })
 }
 
+/// A canvas an agent shows: its name, what it says of itself, who it is from, and where it can be opened.
+/// Only an address a browser opens is passed on.
+pub fn canvas(uri: &str, state: &serde_json::Value, auth: &Auth) -> serde_json::Value {
+    let text = |key: &str| {
+        state[key]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| auth.shown(t))
+    };
+    serde_json::json!({
+        "id":uri,
+        "title":text("title").or_else(|| text("canvasId")).unwrap_or_else(|| "Canvas".into()),
+        "status":text("status"),
+        "from":text("extensionName").or_else(|| text("extensionId")),
+        "url":state["uri"].as_str().filter(|u| u.starts_with("http://") || u.starts_with("https://")),
+    })
+}
+
+/// The host's own settings that can be shown as one control each: a switch, a choice, a line of text or a
+/// number. Lists and settings made of parts are left to the host's own tools. In the order of their titles.
+pub fn settings(
+    config: Option<&ahp_types::state::RootConfigState>,
+    auth: &Auth,
+) -> Vec<serde_json::Value> {
+    let Some(config) = config else {
+        return vec![];
+    };
+    let mut out: Vec<(String, serde_json::Value)> = config
+        .schema
+        .properties
+        .iter()
+        .filter_map(|(key, p)| {
+            let choices: Vec<&str> = p
+                .r#enum
+                .iter()
+                .flatten()
+                .filter_map(|c| c.as_str())
+                .collect();
+            let kind = match p.r#type.as_str() {
+                "boolean" => "switch",
+                "string" if !choices.is_empty() => "choice",
+                "string" => "text",
+                "number" | "integer" => "number",
+                _ => return None,
+            };
+            let plain = |v: &serde_json::Value| match v {
+                serde_json::Value::String(s) => auth.shown(s).into(),
+                other => other.clone(),
+            };
+            let title = if p.title.is_empty() { key.clone() } else { auth.shown(&p.title) };
+            let mut item = serde_json::json!({
+                "key":key,
+                "title":title,
+                "kind":kind,
+                "readOnly":p.read_only.unwrap_or(false),
+            });
+            if let Some(d) = &p.description {
+                item["description"] = auth.shown(d).into();
+            }
+            if kind == "choice" {
+                let labels = p.enum_labels.as_deref().unwrap_or_default();
+                item["choices"] = choices
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| serde_json::json!({"id":c,"label":labels.get(i).map(|l| auth.shown(l)).unwrap_or_else(|| c.to_string())}))
+                    .collect();
+            }
+            if let Some(v) = config.values.get(key).filter(|v| !v.is_null()) {
+                item["value"] = plain(v);
+            }
+            if let Some(d) = p.default.as_ref().and_then(|d| serde_json::to_value(d).ok()).filter(|d| !d.is_null()) {
+                item["default"] = plain(&d);
+            }
+            Some((title.to_lowercase(), item))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The folders in a folder, each with its whole path, and the folder above it. Paths are written the way
+/// their own machine writes them, so a Windows folder is joined with backslashes.
+pub fn folders(path: &str, listed: Option<&serde_json::Value>) -> serde_json::Value {
+    let windows = path.contains('\\') || path.as_bytes().get(1) == Some(&b':');
+    let sep = if windows { '\\' } else { '/' };
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let base = if trimmed.is_empty() { "" } else { trimmed };
+    let parent = base.rfind(['/', '\\']).map(|at| {
+        let up = &base[..at];
+        // The top of a disk keeps its slash: "/" and "c:\".
+        if up.is_empty() || up.ends_with(':') {
+            format!("{up}{sep}")
+        } else {
+            up.to_string()
+        }
+    });
+    let mut names: Vec<&str> = listed
+        .and_then(|l| l.get("entries"))
+        .and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|e| e["type"] == "directory")
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    // Folders whose names begin with a dot are mostly not where work is: they come last.
+    names.sort_by_key(|n| (n.starts_with('.'), n.to_lowercase()));
+    let folders: Vec<serde_json::Value> = names
+        .iter()
+        .map(|name| serde_json::json!({"name":name,"path":format!("{base}{sep}{name}")}))
+        .collect();
+    let mut out =
+        serde_json::json!({"path":if base.is_empty() { "/" } else { base },"folders":folders});
+    if let Some(parent) = parent.filter(|_| !base.is_empty()) {
+        out["parent"] = parent.into();
+    }
+    out
+}
+
+/// One thing the host suggests for a message being written, as the page lists it, and what goes along
+/// with the message when it is picked. One that would put nothing in the message is left out: those
+/// change a setting of the session, which this app does not do from the composer.
+pub fn suggestion(
+    item: &serde_json::Value,
+    auth: &Auth,
+) -> Option<(serde_json::Value, serde_json::Value)> {
+    let insert = item.get("insertText")?.as_str().filter(|t| !t.is_empty())?;
+    let attachment = item.get("attachment")?.clone();
+    let label = attachment
+        .get("label")
+        .and_then(|l| l.as_str())
+        .unwrap_or(insert);
+    let meta = attachment.get("_meta");
+    let command = meta.and_then(|m| m.get("command")).is_some();
+    let mut shown = serde_json::json!({
+        "label": auth.shown(label),
+        "insert": auth.shown(insert),
+        "kind": if command { "command" } else {
+            match attachment.get("displayKind").and_then(|k| k.as_str()) {
+                Some("directory") => "folder",
+                _ => "file",
+            }
+        },
+    });
+    if let Some(d) = meta
+        .and_then(|m| m.get("description"))
+        .and_then(|d| d.as_str())
+    {
+        shown["description"] = auth.shown(d).into();
+    }
+    for (key, name) in [("rangeStart", "start"), ("rangeEnd", "end")] {
+        if let Some(at) = item.get(key).and_then(|v| v.as_i64()) {
+            shown[name] = at.into();
+        }
+    }
+    Some((shown, attachment))
+}
+
+/// One of a session's chats, as its tab shows it.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct ChatTab {
+    pub id: String,
+    pub title: String,
+    pub status: &'static str,
+}
+
+pub fn chat(c: &ChatSummary, auth: &Auth) -> ChatTab {
+    ChatTab {
+        id: c.resource.clone(),
+        title: auth.shown(&c.title),
+        status: status(c.status),
+    }
+}
+
+/// Something said while a turn ran, waiting for its own.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
+    /// Handed to the agent in the turn it is on, not kept for the next.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub steer: bool,
+}
+
+pub fn queued(message: &PendingMessage, auth: &Auth) -> Queued {
+    Queued {
+        id: message.id.clone(),
+        text: auth.shown(&message.message.text),
+        steer: message.kind == Some(PendingMessageKind::Steering),
+    }
+}
+
 /// The whole conversation, oldest turn first.
 pub fn turns(chat: &ChatState, auth: &Auth) -> Vec<Turn> {
     let mut out: Vec<Turn> = chat.turns.iter().map(|t| turn(t, auth)).collect();
@@ -635,6 +996,112 @@ mod tests {
             each(&recording.chat, i);
         }
         recording.chat
+    }
+
+    #[test]
+    fn a_question_from_the_agent_is_a_part_of_its_own() {
+        // As the standalone host sent it: the tool call the agent asked with, then the question itself.
+        let source: Vec<ResponsePart> = serde_json::from_value(json!([
+            {"kind":"toolCall","toolCall":{"status":"running","toolCallId":"t","toolName":"ask_user","displayName":"Ask User",
+                "invocationMessage":"Ask User","toolInput":"{}","confirmed":"not-needed"}},
+            {"kind":"inputRequest","request":{"id":"r","message":"What next?","questions":[
+                {"kind":"single-select","id":"area","title":"Area of work","message":"Area of work","required":false,
+                    "options":[{"id":"review","label":"Review code"},{"id":"other","label":"Something else"}]},
+                {"kind":"text","id":"details","title":"Details","message":"Describe the task.","required":true}],
+                "answers":{"area":{"state":"submitted","value":{"kind":"selected","value":"review"}}}}},
+        ]))
+        .unwrap();
+        let drawn = serde_json::to_value(parts(&source, &auth(), true)).unwrap();
+        assert_eq!(
+            drawn,
+            json!([{"kind":"ask","id":"r","message":"What next?","state":"waiting","questions":[
+                {"id":"area","kind":"single-select","message":"Area of work","answer":"Review code",
+                    "options":[{"id":"review","label":"Review code"},{"id":"other","label":"Something else"}]},
+                {"id":"details","kind":"text","title":"Details","message":"Describe the task.","required":true}]}])
+        );
+        // In a turn that ended, nobody is waiting for it any more.
+        assert_eq!(
+            serde_json::to_value(parts(&source, &auth(), false)).unwrap()[0]["state"],
+            "gone"
+        );
+    }
+
+    #[test]
+    fn a_canvas_is_told_by_its_name_and_where_it_opens() {
+        let state = json!({"instanceId":"i1","extensionId":"acme.board","extensionName":"Board","canvasId":"kanban",
+            "title":"Sprint","status":"3 cards","uri":"http://127.0.0.1:4010/board"});
+        assert_eq!(
+            canvas("ahp-canvas:/c1", &state, &auth()),
+            json!({"id":"ahp-canvas:/c1","title":"Sprint","status":"3 cards","from":"Board","url":"http://127.0.0.1:4010/board"})
+        );
+        // Without a live source, or with one a browser does not open, there is nowhere to go.
+        let bare = canvas(
+            "ahp-canvas:/c2",
+            &json!({"canvasId":"kanban","extensionId":"acme.board","uri":"file:///etc/passwd"}),
+            &auth(),
+        );
+        assert_eq!(bare["title"], "kanban");
+        assert_eq!(bare["url"], serde_json::Value::Null);
+        assert_eq!(
+            canvas("ahp-canvas:/c3", &serde_json::Value::Null, &auth())["title"],
+            "Canvas"
+        );
+    }
+
+    #[test]
+    fn host_settings_are_one_control_each() {
+        let config: ahp_types::state::RootConfigState = serde_json::from_value(json!({
+            "schema":{"type":"object","properties":{
+                "sandbox":{"type":"object","title":"Agent Sandbox"},
+                "automationsEnabled":{"type":"boolean","title":"Automations","description":"Whether this host may run automations."},
+                "telemetryLevel":{"type":"string","title":"Telemetry Level","enum":["all","off"],"default":"all"},
+                "http.proxy":{"type":"string","title":"HTTP Proxy"},
+                "locked":{"type":"boolean","title":"Zed","readOnly":true}}},
+            "values":{"automationsEnabled":true,"http.proxy":"http://u:hunter2hunter2@proxy"}}))
+        .unwrap();
+        let told = settings(Some(&config), &auth());
+        assert_eq!(
+            told.iter()
+                .map(|s| s["key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "automationsEnabled",
+                "http.proxy",
+                "telemetryLevel",
+                "locked"
+            ]
+        );
+        assert_eq!(told[0]["kind"], "switch");
+        assert_eq!(told[0]["value"], true);
+        // What this client holds as a secret is not shown, here as anywhere.
+        assert_eq!(told[1]["value"], "http://u:[redacted]@proxy");
+        assert_eq!(
+            told[2]["choices"],
+            json!([{"id":"all","label":"all"},{"id":"off","label":"off"}])
+        );
+        assert_eq!(told[2]["default"], "all");
+        assert_eq!(told[3]["readOnly"], true);
+    }
+
+    #[test]
+    fn folders_are_listed_with_their_paths_and_the_way_up() {
+        let listed = json!({"entries":[{"name":"web","type":"directory"},{"name":"README.md","type":"file"},
+            {"name":".git","type":"directory"},{"name":"Src","type":"directory"}]});
+        assert_eq!(
+            folders("/Users/ada/work/", Some(&listed)),
+            json!({"path":"/Users/ada/work","parent":"/Users/ada","folders":[
+                {"name":"Src","path":"/Users/ada/work/Src"},{"name":"web","path":"/Users/ada/work/web"},
+                {"name":".git","path":"/Users/ada/work/.git"}]})
+        );
+        assert_eq!(folders("/Users", None)["parent"], "/");
+        assert_eq!(folders("/", None), json!({"path":"/","folders":[]}));
+        let windows = folders(
+            "c:\\Users\\ada",
+            Some(&json!({"entries":[{"name":"src","type":"directory"}]})),
+        );
+        assert_eq!(windows["folders"][0]["path"], "c:\\Users\\ada\\src");
+        assert_eq!(windows["parent"], "c:\\Users");
+        assert_eq!(folders("c:\\Users", None)["parent"], "c:\\");
     }
 
     #[test]

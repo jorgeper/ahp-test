@@ -667,3 +667,634 @@
   color: var(--t-muted);
   font-size: var(--t-text-xs);
 }
+
+/* ---------- A question from the agent ---------- */
+
+.p-question {
+  background: color-mix(in srgb, var(--t-accent) 8%, var(--t-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-accent) 35%, transparent);
+}
+
+.p-question.done {
+  gap: var(--t-2);
+  background: color-mix(in srgb, currentColor 5%, var(--t-bg));
+  box-shadow: none;
+  animation: none;
+}
+
+.p-question .p-ask-title > tofu-icon {
+  color: var(--t-accent);
+}
+
+.p-question.done .p-ask-title {
+  font-weight: 600;
+}
+
+.p-question .t-input {
+  background: var(--t-bg);
+}
+
+.p-ask-link {
+  overflow-wrap: anywhere;
+}
+
+.p-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--t-1);
+}
+
+.p-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--t-2);
+  padding: var(--t-2) var(--t-3);
+  border: 0;
+  border-radius: var(--t-r-md, 8px);
+  background: var(--t-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.p-choice:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.p-choice[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--t-accent);
+}
+
+.p-choice-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.p-choice-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.p-choice-mark.many {
+  border-radius: 4px;
+}
+
+.p-choice[aria-pressed="true"] > .p-choice-mark {
+  background: var(--t-accent);
+  box-shadow: inset 0 0 0 3px var(--t-bg), 0 0 0 1.5px var(--t-accent);
+}
+
+.p-q.bad > .p-choices,
+.p-q.bad > .t-seg {
+  outline: 2px solid var(--t-danger);
+  outline-offset: 2px;
+  border-radius: var(--t-r-md, 8px);
+}
+
+.p-answers {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: var(--t-1) var(--t-3);
+  margin: 0;
+}
+
+.p-answers > dt {
+  color: var(--t-muted);
+}
+
+.p-answers > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Automations ---------- */
+
+.t-dialog.automations {
+  width: min(600px, calc(100% - 32px));
+  max-height: min(760px, calc(100dvh - 48px));
+  overflow-y: auto;
+}
+
+.row-auto {
+  color: var(--t-muted);
+}
+
+.auto-list,
+.auto-runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--t-2);
+  margin: var(--t-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auto {
+  display: flex;
+  flex-direction: column;
+  gap: var(--t-2);
+  padding: var(--t-3) var(--t-4);
+  border-radius: var(--t-r-md);
+  background: var(--t-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.auto-head,
+.auto-acts,
+.auto-run,
+.auto-follow {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+}
+
+.auto-names {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.auto-names > small,
+.auto-none,
+.auto-run {
+  color: var(--t-muted);
+  font-size: var(--t-text-sm, 13px);
+}
+
+.auto-names > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-runs {
+  gap: 2px;
+  margin: 0;
+}
+
+.auto-run-error {
+  color: var(--t-danger);
+}
+
+.auto-empty {
+  margin-top: var(--t-4);
+  padding: var(--t-5, 24px);
+  border-radius: var(--t-r-md);
+  background: var(--t-bg);
+  color: var(--t-muted);
+  text-align: center;
+}
+
+.auto-pair,
+.auto-when {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--t-3);
+}
+
+.auto-form [hidden] {
+  display: none;
+}
+
+.auto-form .t-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auto-form .t-textarea {
+  resize: vertical;
+}
+
+.auto-cron {
+  font-family: var(--t-mono, ui-monospace, monospace);
+}
+
+.auto-summary {
+  margin: var(--t-2) 0 0;
+}
+
+.auto-follow {
+  margin-top: 14px;
+}
+
+.t-dialog.automations .t-dialog-acts > .t-spacer {
+  flex: 1;
+}
+
+/* ---------- Said while the agent works ---------- */
+
+.p-queued {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 var(--t-2);
+  padding: 0;
+  list-style: none;
+}
+
+.p-queued[hidden] {
+  display: none;
+}
+
+.p-queued-row {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  padding: 2px 2px 2px var(--t-3);
+  border-radius: var(--t-r-md);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--t-muted);
+}
+
+.p-queued-row > .t-spacer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-text);
+}
+
+/* ---------- The chats of a session ---------- */
+
+#chats[hidden] {
+  display: none;
+}
+
+.chat-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--t-1);
+  padding: var(--t-1) var(--t-3);
+  overflow-x: auto;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.chat-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 220px;
+  border-radius: var(--t-r-md);
+}
+
+.chat-tab:has([aria-selected="true"]) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.chat-tab-name {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  min-width: 0;
+  padding: 4px 4px 4px var(--t-3);
+  border: 0;
+  background: none;
+  color: var(--t-muted);
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.chat-tab-name[aria-selected="true"] {
+  color: var(--t-text);
+  font-weight: 600;
+}
+
+/* ---------- Suggestions for the word being written ---------- */
+
+.p-suggest {
+  max-height: 260px;
+  margin: 0 0 var(--t-2);
+  padding: var(--t-1);
+  overflow-y: auto;
+  border-radius: var(--t-r-md);
+  background: var(--t-elevated);
+  box-shadow: var(--t-shadow-lg);
+  list-style: none;
+}
+
+.p-suggest[hidden] {
+  display: none;
+}
+
+.p-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  padding: 6px var(--t-3);
+  border-radius: calc(var(--t-r-md) - 4px);
+  cursor: pointer;
+}
+
+.p-suggest-row[aria-selected="true"] {
+  background: var(--t-accent-soft);
+}
+
+.p-suggest-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.p-suggest-words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-suggest-words > small {
+  color: var(--t-muted);
+}
+
+/* ---------- Choosing a folder on the host ---------- */
+
+.t-dialog.folders {
+  width: min(520px, calc(100% - 32px));
+}
+
+.folders-where {
+  overflow: hidden;
+  color: var(--t-muted);
+  font-family: var(--t-mono, ui-monospace, monospace);
+  font-size: var(--t-text-sm, 13px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.folders-list {
+  height: min(360px, 50dvh);
+  margin: var(--t-3) 0 0;
+  padding: var(--t-1);
+  overflow-y: auto;
+  border-radius: var(--t-r-md);
+  background: var(--t-bg);
+  list-style: none;
+}
+
+.folders-list[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.folders-row {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  width: 100%;
+  padding: 6px var(--t-3);
+  border: 0;
+  border-radius: calc(var(--t-r-md) - 4px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folders-row:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.folders-row > tofu-icon {
+  color: var(--t-muted);
+}
+
+.folders-note {
+  padding: var(--t-3);
+  color: var(--t-muted);
+}
+
+.folders-note.danger {
+  color: var(--t-danger);
+}
+
+.with-browse {
+  display: flex;
+  gap: var(--t-2);
+}
+
+.with-browse > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Changes as the host gathers them ---------- */
+
+.side-sum > .t-btn {
+  margin-left: var(--t-2);
+}
+
+.side-file-acts {
+  display: flex;
+  gap: var(--t-2);
+  padding: var(--t-2) 0 var(--t-1);
+}
+
+.side-note {
+  padding: var(--t-2) 0;
+  color: var(--t-muted);
+}
+
+.side-note.danger {
+  color: var(--t-danger);
+}
+
+/* ---------- A terminal on the host ---------- */
+
+#term {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: min(38dvh, 340px);
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  background: var(--t-bg);
+}
+
+#term[hidden] {
+  display: none;
+}
+
+.term-bar {
+  display: flex;
+  align-items: center;
+  padding: 2px var(--t-2) 2px var(--t-4);
+  color: var(--t-muted);
+  font-size: var(--t-text-sm, 13px);
+}
+
+.term-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-screen {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--t-3) var(--t-2);
+}
+
+.term-screen .xterm-viewport {
+  background: transparent !important;
+}
+
+/* ---------- The host's own settings ---------- */
+
+.host-setting-find {
+  width: 100%;
+  margin-bottom: var(--t-3);
+}
+
+.host-setting[hidden],
+.host-setting-none[hidden] {
+  display: none;
+}
+
+.host-setting .t-row-sub {
+  white-space: normal;
+}
+
+.host-setting-text {
+  width: 180px;
+  flex: none;
+}
+
+.host-setting-none {
+  padding: var(--t-4);
+  color: var(--t-muted);
+}
+
+/* ---------- What a session is given: skills, plugins, servers ---------- */
+
+.side-tool-line {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  padding: var(--t-2) var(--t-3);
+}
+
+.side-tool .p-act-what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.side-tool-sub,
+.side-tool-words > small {
+  overflow: hidden;
+  color: var(--t-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-tool .p-act-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--t-2);
+}
+
+.side-tool-kid {
+  display: flex;
+  align-items: center;
+  gap: var(--t-2);
+  padding: 6px 0;
+}
+
+.side-tool-kid.off {
+  opacity: 0.5;
+}
+
+.side-tool-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---------- Earlier turns, and changing a message ---------- */
+
+.p-older {
+  display: flex;
+  justify-content: center;
+  padding: var(--t-2) 0 var(--t-4);
+}
+
+.p-said-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--t-1);
+}
+
+.p-said-row {
+  align-self: flex-end;
+  max-width: min(92%, 640px);
+}
+
+.p-said-row > .p-said {
+  max-width: none;
+  min-width: 0;
+}
+
+.p-said-edit {
+  opacity: 0;
+  transition: opacity var(--t-fast, 120ms);
+}
+
+.p-said-row:hover > .p-said-edit,
+.p-said-edit:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .p-said-edit {
+    opacity: 0.6;
+  }
+}
+
+/* ---------- What an agent shows beside the chat ---------- */
+
+#canvases[hidden] {
+  display: none;
+}
+
+.canvas-row {
+  display: flex;
+  align-items: center;
+  gap: var(--t-3);
+  padding: var(--t-2) var(--t-4);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.canvas-row > tofu-icon {
+  color: var(--t-muted);
+}
+
+.canvas-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.canvas-words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-words > small {
+  color: var(--t-muted);
+}
